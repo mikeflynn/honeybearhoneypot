@@ -62,11 +62,6 @@ func (u *CTFUser) Load() error {
 	return fmt.Errorf("user not found")
 }
 
-func (u *CTFUser) Save() error {
-	query := `INSERT INTO ctf_users (username, password, points) VALUES (?, ?, ?) ON CONFLICT(username) DO UPDATE SET password=excluded.password, points=excluded.points`
-	return db.MakeWrite(query, u.Username, u.Password, u.Points)
-}
-
 // ErrUsernameTaken is returned by Create when the username already exists.
 var ErrUsernameTaken = errors.New("username already taken")
 

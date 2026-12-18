@@ -49,6 +49,10 @@ type Config struct {
 	RateLimitMax    int `json:"rate_limit_max,omitempty"`
 	RateLimitBan    int `json:"rate_limit_ban,omitempty"`
 
+	// IdleTimeout is the seconds without input before an interactive shell is
+	// disconnected. 0 (unset) uses the default of 600; negative disables it.
+	IdleTimeout int `json:"idle_timeout,omitempty"`
+
 	ExportFormat string   `json:"export_format,omitempty"`
 	ExportPath   string   `json:"export_path,omitempty"`
 	ExportTypes  []string `json:"export_types,omitempty"`
@@ -79,6 +83,7 @@ var (
 	rateLimitWindowFlag = flag.Int("rate-limit-window", 0, "The window of time to count requests for rate limiting in seconds (e.g. 60)")
 	rateLimitMaxFlag    = flag.Int("rate-limit-max", 0, "The maximum number of requests allowed in the window")
 	rateLimitBanFlag    = flag.Int("rate-limit-ban", 0, "The duration to ban an IP for if they exceed the rate limit in seconds (e.g. 300)")
+	idleTimeoutFlag     = flag.Int("idle-timeout", 0, "Seconds without input before an interactive shell is disconnected (default 600; negative disables)")
 
 	exportFormatFlag = flag.String("export-format", "", "The format to export data to (json, csv, raw)")
 	exportPathFlag   = flag.String("export-path", "", "The directory to export data to")
@@ -174,6 +179,9 @@ func Parse() (*Config, string, error) {
 	if *rateLimitBanFlag != 0 {
 		cfg.RateLimitBan = *rateLimitBanFlag
 	}
+	if *idleTimeoutFlag != 0 {
+		cfg.IdleTimeout = *idleTimeoutFlag
+	}
 
 	if *exportFormatFlag != "" {
 		cfg.ExportFormat = *exportFormatFlag
@@ -256,6 +264,9 @@ func merge(dst *Config, src *Config) {
 	}
 	if src.RateLimitBan != 0 {
 		dst.RateLimitBan = src.RateLimitBan
+	}
+	if src.IdleTimeout != 0 {
+		dst.IdleTimeout = src.IdleTimeout
 	}
 	if src.ExportFormat != "" {
 		dst.ExportFormat = src.ExportFormat

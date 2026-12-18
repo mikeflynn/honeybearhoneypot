@@ -188,10 +188,13 @@ func statsTopPasswordsTab() *fyne.Container {
 func statsRecentCommandsTab() *fyne.Container {
 	return createListTab(func() ([]string, error) {
 		events, err := entity.EventQuery(
+			// ORDER BY id (the rowid, assigned in insert order) walks the
+			// primary key backwards and stops after 100 rows; ordering by
+			// timestamp would read and sort the whole table.
 			`SELECT *
 			 FROM events
-			 WHERE app = "ssh"
-			 ORDER by timestamp DESC
+			 WHERE app = 'ssh'
+			 ORDER BY id DESC
 			 LIMIT 100`,
 		)
 		if err != nil {

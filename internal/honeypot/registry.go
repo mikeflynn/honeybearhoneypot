@@ -29,6 +29,14 @@ func unregisterSession(id string) {
 	sessionsMu.Unlock()
 }
 
+// sessionIs reports whether p is still the registered program for id (false
+// once the session has ended and been unregistered).
+func sessionIs(id string, p *tea.Program) bool {
+	sessionsMu.RLock()
+	defer sessionsMu.RUnlock()
+	return sessions[id] == p
+}
+
 // SessionCount returns the number of registered interactive sessions.
 func SessionCount() int {
 	sessionsMu.RLock()

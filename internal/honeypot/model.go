@@ -56,6 +56,8 @@ type model struct {
 	history    []string
 	// Environment
 	environ map[string]string
+	// Last user input, shared with the idle watchdog (see idle.go).
+	activity *activity
 }
 
 func (m model) Init() tea.Cmd {
@@ -69,6 +71,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		vpCmd tea.Cmd
 		cmds  []tea.Cmd
 	)
+
+	if isUserInput(msg) {
+		m.activity.touch()
+	}
 
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:

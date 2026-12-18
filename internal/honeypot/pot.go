@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -26,7 +27,6 @@ import (
 	"charm.land/wish/v2/logging"
 	"github.com/charmbracelet/ssh"
 	"github.com/mikeflynn/honeybearhoneypot/internal/config"
-	"github.com/mikeflynn/honeybearhoneypot/internal/entity"
 	"github.com/mikeflynn/honeybearhoneypot/internal/honeypot/confetti"
 	"github.com/mikeflynn/honeybearhoneypot/internal/honeypot/ctf"
 	"github.com/mikeflynn/honeybearhoneypot/internal/honeypot/embedded"
@@ -48,7 +48,6 @@ var (
 	activeUsers      []string
 	usersThisSession int = 0
 	activeUsersMu    sync.Mutex
-	tunnelActive     int = -1 // -1 = not configured, 0 = not connected, 1 = connected
 
 	// Config
 	potPort                 string          // Primary port the honey pot will answer on.
@@ -61,6 +60,12 @@ var (
 	tunnelRemoteForwardPort = "8022"        // Port to open on the *remote* server for forwarding
 	knownHostsPath          = ""            // Path to known hosts file.
 )
+
+// tunnelActive is written by the tunnel goroutine and read by the GUI.
+// -1 = not configured, 0 = not connected, 1 = connected.
+var tunnelActive atomic.Int32
+
+func init() { tunnelActive.Store(-1) }
 
 func addActiveUser(user string) {
 	activeUsersMu.Lock()
@@ -121,7 +126,7 @@ func SetTunnel(host *string, keyPath *string, bindAddr *string, remotePort *stri
 		return nil
 	}
 
-	tunnelActive = 0 // Not connected yet.
+	tunnelActive.Store(0) // Not connected yet.
 
 	parts := strings.Split(*host, "@")
 	if len(parts) < 2 {
@@ -255,12 +260,9 @@ func StartHoneyPot(appConfigDir string) {
 		withProxyProtocol(),
 		wish.WithHostKeyPath(appConfigDir+"/.ssh/id_ed25519"),
 		wish.WithPasswordAuth(func(ctx ssh.Context, password string) bool {
-			currentMax := entity.OptionGetInt(entity.KeyPotMaxUsers)
-			if currentMax == 0 {
-				currentMax = defaultMaxUsers
-			}
-
-			if activeUsersLen()+1 > currentMax {
+			// Atomically reserve a user slot (see slots.go) so simultaneous
+			// logins can't push past the max.
+			if !reserveConnSlot(ctx, &userSlots, currentMaxUsers(), ctx.Done(), reservationTTL) {
 				return false
 			}
 
@@ -293,6 +295,7 @@ func StartHoneyPot(appConfigDir string) {
 			execMiddleware,
 			logging.Middleware(),
 			elapsed.Middleware(),
+			slotMiddleware, // outermost: wish wraps in order, so last runs first
 		),
 	)
 	if err != nil {
@@ -408,6 +411,7 @@ func teaHandler(s ssh.Session) (tea.Model, []tea.ProgramOption) {
 		helpText:   "Type 'help' to see some commands; Use up/down for history.",
 		historyIdx: 0,
 		history:    []string{},
+		activity:   newActivity(),
 	}
 
 	return m, bubbletea.MakeOptions(s)
@@ -416,7 +420,11 @@ func teaHandler(s ssh.Session) (tea.Model, []tea.ProgramOption) {
 func teaProgramHandler(s ssh.Session) *tea.Program {
 	m, opts := teaHandler(s)
 	p := tea.NewProgram(m, opts...)
-	registerSession(s.Context().SessionID(), p)
+	id := s.Context().SessionID()
+	registerSession(id, p)
+	if mm, ok := m.(model); ok {
+		startIdleWatch(id, p, mm.activity, mm.user, mm.host, s.Context().Done())
+	}
 	return p
 }
 

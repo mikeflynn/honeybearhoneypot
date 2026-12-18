@@ -87,5 +87,5 @@ func StatMaxUsers() int {
 }
 
 func StatTunnelActive() int {
-	return tunnelActive
+	return int(tunnelActive.Load())
 }

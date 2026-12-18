@@ -45,11 +45,11 @@ func TestExportDatabase(t *testing.T) {
 
 	entity.OptionSet("test_opt", "value123")
 
-	ctfUser := &entity.CTFUser{
-		Username: "hacker1",
-		Points:   100,
+	ctfUser := &entity.CTFUser{Username: "hacker1"}
+	if err := ctfUser.Create(); err != nil {
+		t.Fatal(err)
 	}
-	if err := ctfUser.Save(); err != nil {
+	if err := ctfUser.AddPoints(100); err != nil {
 		t.Fatal(err)
 	}
 

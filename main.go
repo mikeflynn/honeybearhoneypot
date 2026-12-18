@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"charm.land/log/v2"
 	"github.com/mikeflynn/honeybearhoneypot/internal/config"
@@ -121,6 +122,11 @@ func main() {
 		} else {
 			log.Error("Failed to add listener", "port", port, "err", err)
 		}
+	}
+
+	if cfg.IdleTimeout != 0 {
+		// Negative values disable the shell idle timeout.
+		honeypot.SetShellIdleTimeout(time.Duration(cfg.IdleTimeout) * time.Second)
 	}
 
 	honeypot.SetPort(primaryPort)
