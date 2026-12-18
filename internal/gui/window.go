@@ -254,8 +254,11 @@ func StartGUI(fullscreen bool, overrideWidth, overrideHeight float32) {
 				notifications.Refresh()
 
 				// Update the bear
-				background.Objects[0] = showBear(newBear)
-				background.Refresh()
+				// Images are cached per bear, so only swap/refresh when it changed.
+				if img := showBear(newBear); img != nil && background.Objects[0] != img {
+					background.Objects[0] = img
+					background.Refresh()
+				}
 
 				// Prevent layout-driven window growth (e.g. from notification content width)
 				if s := w.Canvas().Size(); s.Width > width || s.Height > height {

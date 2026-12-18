@@ -54,10 +54,6 @@ func handleExec(s ssh.Session, rawCmd string) {
 	logEvent(user, host, "typed", rawCmd)
 	log.Info(fmt.Sprintf("Exec command entered by %s:%s: %s", user, host, rawCmd))
 
-	// Ensure filesystem is initialized (following pattern in pot.go)
-	// Note: This might be race-prone as discussed, but consistency with existing code is key.
-	filesystem.Initialize()
-
 	// Initialize "current directory" to home (mimic login)
 	currentDir := filesystem.HomeDir
 

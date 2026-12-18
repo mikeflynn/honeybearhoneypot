@@ -246,6 +246,10 @@ func StartHoneyPot(appConfigDir string) {
 	usersThisSession = 0
 	activeUsersMu.Unlock()
 
+	// Build the fake filesystem once. The tree is read-only after this, so all
+	// sessions share it rather than rebuilding (and racing on) the globals.
+	filesystem.Initialize()
+
 	s, err := wish.NewServer(
 		wish.WithAddress(net.JoinHostPort(host, potPort)),
 		withProxyProtocol(),
@@ -369,8 +373,6 @@ func teaHandler(s ssh.Session) (tea.Model, []tea.ProgramOption) {
 	if out, err := embedded.Files.ReadFile("initial-output.txt"); err == nil {
 		initialOutput = string(out)
 	}
-
-	filesystem.Initialize()
 
 	user := s.Context().User()
 	password, _ := s.Context().Value(passwordCtxKey).(string)
