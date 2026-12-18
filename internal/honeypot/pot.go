@@ -434,9 +434,3 @@ func convertTasks(t []config.Task) []ctf.Task {
 	}
 	return out
 }
-
-func doTick() tea.Cmd {
-	return tea.Tick(time.Second, func(t time.Time) tea.Msg {
-		return filesystem.TickMsg(t)
-	})
-}

@@ -3,7 +3,6 @@ package honeypot
 import (
 	"fmt"
 	"os"
-	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -61,7 +60,7 @@ type model struct {
 
 func (m model) Init() tea.Cmd {
 	NewEvent(&m, true, "login", m.password)
-	return doTick()
+	return nil
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -72,8 +71,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	)
 
 	switch msg := msg.(type) {
-	case filesystem.TickMsg:
-		return m, doTick()
 	case tea.WindowSizeMsg:
 		m.height = msg.Height
 		m.width = msg.Width
@@ -188,8 +185,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 				// Preserving backslashes that shlex would otherwise strip in double quotes
 				// by escaping them for shlex.
-				re := regexp.MustCompile(`\\([^$"\\` + "`" + `\n])`)
-				escapedCommand := re.ReplaceAllString(command, `\\$0`)
+				escapedCommand := shellBackslashRe.ReplaceAllString(command, `\\$0`)
 
 				parts, err := shlex.Split(escapedCommand)
 				if err != nil {

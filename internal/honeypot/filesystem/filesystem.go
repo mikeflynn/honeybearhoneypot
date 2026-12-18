@@ -38,7 +38,6 @@ type (
 		Value string
 	}
 	UnsetEnvMsg string
-	TickMsg     time.Time
 )
 
 func newDirectory(path string, children ...*Node) *Node {

@@ -66,12 +66,19 @@ func (e *Event) Save() error {
 	return db.MakeWrite(insertStmt, e.User, e.Host, e.App, e.Source, e.Type, e.Action)
 }
 
+// Publish fans e out to subscribers without blocking. If a subscriber's
+// buffer is full the event is dropped for that subscriber (subscribers are
+// UI notifications, and events are persisted separately via Save), so a slow
+// consumer can never stall SSH sessions.
 func (e *Event) Publish() {
 	eventSubscriptionsMu.RLock()
+	defer eventSubscriptionsMu.RUnlock()
 	for _, c := range EventSubscriptions {
-		c <- e
+		select {
+		case c <- e:
+		default:
+		}
 	}
-	eventSubscriptionsMu.RUnlock()
 }
 
 func EventQuery(query string, values ...any) ([]*Event, error) {

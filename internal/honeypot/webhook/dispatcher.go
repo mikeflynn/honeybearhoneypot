@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"sync"
@@ -185,7 +186,11 @@ func (d *Dispatcher) deliver(event string) {
 		log.Warn("Webhook POST failed", "event", event, "host", d.host, "err", err)
 		return
 	}
-	defer resp.Body.Close()
+	defer func() {
+		// Drain (bounded) so the keep-alive connection can be reused.
+		io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		resp.Body.Close()
+	}()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		log.Warn("Webhook POST non-2xx", "event", event, "host", d.host, "status", resp.StatusCode)
 		return

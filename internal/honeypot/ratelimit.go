@@ -15,12 +15,17 @@ type clientState struct {
 	bannedUntil time.Time
 }
 
+// sweepInterval is how often Check prunes expired entries from limits, so the
+// map doesn't grow by one entry per distinct IP forever.
+const sweepInterval = time.Minute
+
 type RateLimiter struct {
 	mu          sync.Mutex
 	limits      map[string]*clientState
 	window      time.Duration
 	maxRequests int
 	banDuration time.Duration
+	lastSweep   time.Time
 }
 
 var limiter *RateLimiter
@@ -80,8 +85,12 @@ func (r *RateLimiter) Check(ip string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	state, exists := r.limits[ip]
 	now := time.Now()
+	if now.Sub(r.lastSweep) > sweepInterval {
+		r.sweepLocked(now)
+	}
+
+	state, exists := r.limits[ip]
 
 	if !exists {
 		r.limits[ip] = &clientState{
@@ -115,4 +124,26 @@ func (r *RateLimiter) Check(ip string) bool {
 	}
 
 	return true
+}
+
+// BannedUntil returns when ip's current ban ends (zero if it isn't banned).
+func (r *RateLimiter) BannedUntil(ip string) time.Time {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if state, ok := r.limits[ip]; ok {
+		return state.bannedUntil
+	}
+	return time.Time{}
+}
+
+// sweepLocked deletes entries that are neither banned nor inside an active
+// window. Removing them is equivalent to Check's window-reset path: the next
+// request from that IP starts a fresh window either way. r.mu must be held.
+func (r *RateLimiter) sweepLocked(now time.Time) {
+	for ip, state := range r.limits {
+		if !now.Before(state.bannedUntil) && now.Sub(state.firstSeen) > r.window {
+			delete(r.limits, ip)
+		}
+	}
+	r.lastSweep = now
 }

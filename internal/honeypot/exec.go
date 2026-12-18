@@ -15,6 +15,10 @@ import (
 	"github.com/mikeflynn/honeybearhoneypot/internal/honeypot/filesystem"
 )
 
+// shellBackslashRe matches backslash escapes that shlex would otherwise strip
+// inside double quotes. Compiled once; shared by exec and interactive sessions.
+var shellBackslashRe = regexp.MustCompile(`\\([^$"\\` + "`" + `\n])`)
+
 func execMiddleware(next ssh.Handler) ssh.Handler {
 	return func(s ssh.Session) {
 		rawCmd := s.RawCommand()
@@ -26,7 +30,7 @@ func execMiddleware(next ssh.Handler) ssh.Handler {
 			}
 
 			if !GetRateLimiter().Check(ip) {
-				log.Warn("Rate limit exceeded for IP", "ip", ip, "until", GetRateLimiter().limits[ip].bannedUntil)
+				log.Warn("Rate limit exceeded for IP", "ip", ip, "until", GetRateLimiter().BannedUntil(ip))
 				fmt.Fprintf(s, "Connection refused: rate limit exceeded\n")
 				s.Exit(1)
 				return
@@ -59,8 +63,7 @@ func handleExec(s ssh.Session, rawCmd string) {
 
 	// Preserving backslashes that shlex would otherwise strip in double quotes
 	// by escaping them for shlex.
-	re := regexp.MustCompile(`\\([^$"\\` + "`" + `\n])`)
-	escapedCommand := re.ReplaceAllString(rawCmd, `\\$0`)
+	escapedCommand := shellBackslashRe.ReplaceAllString(rawCmd, `\\$0`)
 
 	cmd, err := shlex.Split(escapedCommand)
 	if err != nil {
