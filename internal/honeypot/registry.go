@@ -6,27 +6,41 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/ssh"
 	"github.com/mikeflynn/honeybearhoneypot/internal/honeypot/confetti"
 	"github.com/mikeflynn/honeybearhoneypot/internal/honeypot/filesystem"
 	"github.com/mikeflynn/honeybearhoneypot/internal/honeypot/glitch"
 	"github.com/mikeflynn/honeybearhoneypot/internal/honeypot/matrix"
 )
 
+// sessions maps each interactive SSH session to its program. It's keyed by the
+// session itself, not s.Context().SessionID(): that ID identifies the SSH
+// *connection*, so two shells on one connection would overwrite each other's
+// entry and unregister each other when either ended. (The ssh.Session values
+// are pointers, so they're valid, unique map keys.)
 var (
 	sessionsMu sync.RWMutex
-	sessions   = map[string]*tea.Program{}
+	sessions   = map[ssh.Session]*tea.Program{}
 )
 
-func registerSession(id string, p *tea.Program) {
+func registerSession(s ssh.Session, p *tea.Program) {
 	sessionsMu.Lock()
-	sessions[id] = p
+	sessions[s] = p
 	sessionsMu.Unlock()
 }
 
-func unregisterSession(id string) {
+func unregisterSession(s ssh.Session) {
 	sessionsMu.Lock()
-	delete(sessions, id)
+	delete(sessions, s)
 	sessionsMu.Unlock()
+}
+
+// sessionIs reports whether p is still the registered program for s (false
+// once the session has ended and been unregistered).
+func sessionIs(s ssh.Session, p *tea.Program) bool {
+	sessionsMu.RLock()
+	defer sessionsMu.RUnlock()
+	return sessions[s] == p
 }
 
 // SessionCount returns the number of registered interactive sessions.

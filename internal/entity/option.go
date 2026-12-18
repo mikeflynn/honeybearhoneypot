@@ -3,6 +3,7 @@ package entity
 import (
 	"fmt"
 	"strconv"
+	"sync"
 	"time"
 
 	"charm.land/log/v2"
@@ -27,15 +28,50 @@ func OptionInitialization() string {
 		);`
 }
 
+// optionCache holds option values in memory so hot paths (every SSH password
+// attempt, the GUI's 2s update loop) don't hit SQLite. Unset options are
+// cached as "" too. Option.Save keeps it current, so every write made through
+// this package (admin panel, config at startup, PIN reset) is visible
+// immediately. Edits made to the database by an external tool while the app
+// is running aren't seen until restart.
+var (
+	optionCacheMu sync.RWMutex
+	optionCache   = map[string]string{}
+)
+
 func OptionGet(name string) string {
+	optionCacheMu.RLock()
+	val, ok := optionCache[name]
+	optionCacheMu.RUnlock()
+	if ok {
+		return val
+	}
+
 	o := &Option{Name: name}
-	err := o.Load()
-	if err != nil {
+	if err := o.Load(); err != nil {
+		// Don't cache failures; the next call retries the database.
 		log.Error("OptionGet Error", "name", name, "error", err)
 		return ""
 	}
 
+	optionCacheMu.Lock()
+	// A concurrent Save may have cached a newer value while we were reading;
+	// don't overwrite it with what we loaded.
+	if cur, ok := optionCache[name]; ok {
+		o.Value = cur
+	} else {
+		optionCache[name] = o.Value
+	}
+	optionCacheMu.Unlock()
+
 	return o.Value
+}
+
+// resetOptionCache empties the cache (for tests that swap databases).
+func resetOptionCache() {
+	optionCacheMu.Lock()
+	optionCache = map[string]string{}
+	optionCacheMu.Unlock()
 }
 
 func OptionGetInt(name string) int {
@@ -74,7 +110,14 @@ func (o *Option) Save() error {
 		ON CONFLICT(name)
 		DO UPDATE SET value = excluded.value, timestamp = CURRENT_TIMESTAMP;
 	`
-	return db.MakeWrite(query, o.Name, o.Value)
+	if err := db.MakeWrite(query, o.Name, o.Value); err != nil {
+		return err // leave the cache as-is; the stored value didn't change
+	}
+
+	optionCacheMu.Lock()
+	optionCache[o.Name] = o.Value
+	optionCacheMu.Unlock()
+	return nil
 }
 
 func (o *Option) Load() error {

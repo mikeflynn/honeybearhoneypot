@@ -38,7 +38,6 @@ type (
 		Value string
 	}
 	UnsetEnvMsg string
-	TickMsg     time.Time
 )
 
 func newDirectory(path string, children ...*Node) *Node {
@@ -650,17 +649,11 @@ github.com,140.82.112.4 ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQGitHubLooKsR34lBut
 								Group:     "root",
 								Fun:       true,
 								Mode:      0711,
-								HelpText:  "Show CTF leaderboard",
+								HelpText:  "Show CTF leaderboard. Usage: leaderboard [rows] (default 10, max 50)",
 								Exec: func(dir *Node, params []string, user, group string, env map[string]string) *tea.Cmd {
 									var cmd tea.Cmd
 									cmd = func() tea.Msg {
-										limit := 10
-										if len(params) > 0 {
-											if v, err := strconv.Atoi(params[0]); err == nil {
-												limit = v
-											}
-										}
-										board, err := entity.Leaderboard(limit)
+										board, err := entity.Leaderboard(leaderboardLimit(params))
 										if err != nil {
 											return OutputMsg(err.Error())
 										}
@@ -852,6 +845,26 @@ github.com,140.82.112.4 ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQGitHubLooKsR34lBut
 	}
 
 	applyAdditionalNodes()
+}
+
+const (
+	leaderboardDefaultRows = 10
+	leaderboardMaxRows     = 50
+)
+
+// leaderboardLimit parses the optional row count for the leaderboard command.
+// Missing, non-numeric, or non-positive values use the default (SQLite treats a
+// negative LIMIT as unlimited); values above the max are clamped so output stays
+// readable on one screen and the query stays bounded.
+func leaderboardLimit(params []string) int {
+	if len(params) == 0 {
+		return leaderboardDefaultRows
+	}
+	v, err := strconv.Atoi(params[0])
+	if err != nil || v < 1 {
+		return leaderboardDefaultRows
+	}
+	return min(v, leaderboardMaxRows)
 }
 
 // AllDirectories returns every directory node reachable from the system root

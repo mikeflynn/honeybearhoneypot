@@ -97,8 +97,8 @@ func setupReverseTunnel(
 		listener, err := sshClient.Listen("tcp", remoteListenAddr)
 		if err != nil {
 			log.Warn("Failed to request remote listener: %v. (Check remote sshd_config AllowTcpForwarding). Retrying connection in %d seconds...", err, retryWaitFactor*10)
-			sshClient.Close() // Close the potentially broken client
-			tunnelActive = 0  // Tunnel is not active
+			sshClient.Close()     // Close the potentially broken client
+			tunnelActive.Store(0) // Tunnel is not active
 
 			time.Sleep(time.Duration(10*retryWaitFactor) * time.Second)
 			retryWaitFactor++ // Increase wait time for next retry
@@ -106,8 +106,8 @@ func setupReverseTunnel(
 		}
 
 		log.Info("Remote server is now active!", "listening on", remoteListenAddr, "forwarding to", localServiceAddr)
-		tunnelActive = 1    // Tunnel is active
-		retryWaitFactor = 1 // Reset retry wait factor
+		tunnelActive.Store(1) // Tunnel is active
+		retryWaitFactor = 1   // Reset retry wait factor
 
 		// --- Accept loop: Handle incoming connections from the tunnel ---
 		acceptLoop(listener, localServiceAddr)

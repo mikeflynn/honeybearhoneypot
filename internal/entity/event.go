@@ -50,6 +50,12 @@ func EventUnsubscribe(name string) {
 	eventSubscriptionsMu.Unlock()
 }
 
+// EventIndexes speeds up the stats queries, which all filter events by type
+// and most by a timestamp range (all-time login count, GUI graphs, geo map).
+// IF NOT EXISTS makes it safe to run on every startup; the first run builds
+// the index over existing rows without changing them.
+const EventIndexes = `CREATE INDEX IF NOT EXISTS idx_events_type_ts ON events(type, timestamp);`
+
 type Event struct {
 	ID        int       `json:"id"`
 	User      string    `json:"user"`
@@ -66,12 +72,19 @@ func (e *Event) Save() error {
 	return db.MakeWrite(insertStmt, e.User, e.Host, e.App, e.Source, e.Type, e.Action)
 }
 
+// Publish fans e out to subscribers without blocking. If a subscriber's
+// buffer is full the event is dropped for that subscriber (subscribers are
+// UI notifications, and events are persisted separately via Save), so a slow
+// consumer can never stall SSH sessions.
 func (e *Event) Publish() {
 	eventSubscriptionsMu.RLock()
+	defer eventSubscriptionsMu.RUnlock()
 	for _, c := range EventSubscriptions {
-		c <- e
+		select {
+		case c <- e:
+		default:
+		}
 	}
-	eventSubscriptionsMu.RUnlock()
 }
 
 func EventQuery(query string, values ...any) ([]*Event, error) {

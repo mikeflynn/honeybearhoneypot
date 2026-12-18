@@ -87,6 +87,7 @@ The honeypot can be configured using command-line flags when starting the applic
 - `-rate-limit-window`: The window of time to count requests for rate limiting in seconds (e.g. 60)
 - `-rate-limit-max`: The maximum number of requests allowed in the window
 - `-rate-limit-ban`: The duration to ban an IP for if they exceed the rate limit in seconds (e.g. 300)
+- `-idle-timeout`: Seconds without keyboard input before an interactive shell is disconnected (default 600; negative disables). Config file key: `idle_timeout`
 - `-config`: Path to a JSON configuration file with the same options
 
 The configuration file can also define additional settings like extra filesystem nodes or CTF tasks. See `misc/config.sample.json` for an example.
@@ -151,6 +152,8 @@ Usage of honeybearhoneypot:
         Start the gui in full screen mode
   -height int
         The height of the GUI window
+  -idle-timeout int
+        Seconds without input before an interactive shell is disconnected (default 600; negative disables)
   -log-level string
         Log level (debug, info, warn, error, fatal) (default "info")
   -no-fun

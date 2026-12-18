@@ -9,6 +9,8 @@ import (
 	rand "math/rand/v2"
 	"net/url"
 	"os"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"charm.land/log/v2"
@@ -35,14 +37,50 @@ const (
 	defaultHeight = 480
 )
 
+// overrideBear names a bear to show next ("" for none). It's set by the nose
+// button on the Fyne main thread and consumed by the bear loop goroutine, so
+// it's atomic; the loop uses CompareAndSwap so a button press that lands
+// mid-iteration isn't overwritten.
+var overrideBear atomic.Value // string
+
+func init() { overrideBear.Store("") }
+
+// emotion tracks how likely the bear is to emote. It's adjusted by the event
+// goroutine and consumed by the bear loop goroutine.
+type emotionState struct {
+	mu     sync.Mutex
+	factor int
+}
+
+var emotion = emotionState{factor: 1}
+
+func (e *emotionState) add(delta int) int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.factor += delta
+	return e.factor
+}
+
+// roll reports whether r hits the current factor; a hit spends 10 points
+// (floored at 1), matching the previous behavior.
+func (e *emotionState) roll(r int) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	hit := r <= e.factor
+	if hit {
+		e.factor -= 10
+		if e.factor < 0 {
+			e.factor = 1
+		}
+	}
+	return hit
+}
+
 var (
-	currentBear   string
-	overrideBear  string
-	emotionFactor int = 1
-	w             fyne.Window
-	width         float32 = defaultWidth
-	height        float32 = defaultHeight
-	liveImage     *canvas.Image
+	w         fyne.Window
+	width     float32 = defaultWidth
+	height    float32 = defaultHeight
+	liveImage *canvas.Image
 )
 
 func StartGUI(fullscreen bool, overrideWidth, overrideHeight float32) {
@@ -66,7 +104,7 @@ func StartGUI(fullscreen bool, overrideWidth, overrideHeight float32) {
 	}
 
 	buttonNose := widget.NewButton("", func() {
-		overrideBear = bears.GetBearByCategory("standard", "react").Name
+		overrideBear.Store(bears.GetBearByCategory("standard", "react").Name)
 	})
 	buttonNose.Importance = widget.LowImportance
 
@@ -166,12 +204,10 @@ func StartGUI(fullscreen bool, overrideWidth, overrideHeight float32) {
 					"Timestamp", event.Timestamp,
 				)
 
-				emotionFactor += 1
+				log.Debug("Emotion Status:", "factor", emotion.add(1))
 			case <-time.After(60 * time.Second):
-				emotionFactor -= 1
+				log.Debug("Emotion Status:", "factor", emotion.add(-1))
 			}
-
-			log.Debug("Emotion Status:", "factor", emotionFactor)
 		}
 	}()
 
@@ -179,14 +215,25 @@ func StartGUI(fullscreen bool, overrideWidth, overrideHeight float32) {
 	go func() {
 		cat := "standard"
 		subcat := []string{"idle", "talk"}
+		var talkResetAt time.Time // when talking bears become eligible again
 		skipFrames := 0
 
 		for {
 			loopWait := time.Duration(2 * time.Second) // Default wait in seconds
 
+			// Re-enable talking bears 30s after one was shown. (Checked here
+			// instead of in a timer goroutine so subcat is only touched by
+			// this goroutine.)
+			if !talkResetAt.IsZero() && time.Now().After(talkResetAt) {
+				subcat = []string{"idle", "talk"}
+				talkResetAt = time.Time{}
+			}
+
+			override := overrideBear.Load().(string)
+
 			var newBear *Bear
-			if overrideBear != "" {
-				newBear = bears.GetBear(overrideBear)
+			if override != "" {
+				newBear = bears.GetBear(override)
 			} else {
 				if skipFrames > 0 {
 					skipFrames--
@@ -198,10 +245,7 @@ func StartGUI(fullscreen bool, overrideWidth, overrideHeight float32) {
 
 						if newBear.SubCategory == "talk" {
 							subcat = []string{"idle"}
-							go func() {
-								<-time.After(30 * time.Second)
-								subcat = []string{"idle", "talk"} // Reset subcategory after 30 seconds
-							}()
+							talkResetAt = time.Now().Add(30 * time.Second)
 						}
 					}
 
@@ -213,15 +257,17 @@ func StartGUI(fullscreen bool, overrideWidth, overrideHeight float32) {
 				log.Debug("No bear found. Using current bear.")
 				newBear = currentBear
 			} else {
-				if overrideBear == "" && currentBear.Category != newBear.Category {
-					overrideBear = newBear.Name // Set the new bear to load after the glitch
+				if override == "" && currentBear.Category != newBear.Category {
+					// Show the new bear after the glitch, unless the nose
+					// button set an override since we read it.
+					overrideBear.CompareAndSwap(override, newBear.Name)
 					log.Debug("Loading glitch bear")
 					newBear = bears.GetBearByCategory("glitch", "")
 
 					loopWait = time.Duration(600 * time.Millisecond) // Brief wait for the glitch bear
 				} else {
-					currentBear = newBear // Set the current bear to the new bear
-					overrideBear = ""     // Reset the override bear
+					currentBear = newBear                     // Set the current bear to the new bear
+					overrideBear.CompareAndSwap(override, "") // Consume the override we showed
 				}
 			}
 
@@ -254,8 +300,11 @@ func StartGUI(fullscreen bool, overrideWidth, overrideHeight float32) {
 				notifications.Refresh()
 
 				// Update the bear
-				background.Objects[0] = showBear(newBear)
-				background.Refresh()
+				// Images are cached per bear, so only swap/refresh when it changed.
+				if img := showBear(newBear); img != nil && background.Objects[0] != img {
+					background.Objects[0] = img
+					background.Refresh()
+				}
 
 				// Prevent layout-driven window growth (e.g. from notification content width)
 				if s := w.Canvas().Size(); s.Width > width || s.Height > height {
@@ -315,17 +364,9 @@ func shouldShowEmotion() bool {
 		return false
 	}
 	r := rand.IntN(max)
-	log.Debug("Bear update:", "max", max, "r", r, "emotionFactor", emotionFactor)
+	log.Debug("Bear update:", "max", max, "r", r)
 
-	resp := r <= emotionFactor
-	if resp {
-		emotionFactor -= 10
-		if emotionFactor < 0 {
-			emotionFactor = 1
-		}
-	}
-
-	return resp
+	return emotion.roll(r)
 }
 
 func aboutButton() *widget.Button {

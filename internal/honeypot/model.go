@@ -3,9 +3,9 @@ package honeypot
 import (
 	"fmt"
 	"os"
-	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
@@ -56,11 +56,13 @@ type model struct {
 	history    []string
 	// Environment
 	environ map[string]string
+	// Last user input, shared with the idle watchdog (see idle.go).
+	activity *activity
 }
 
 func (m model) Init() tea.Cmd {
 	NewEvent(&m, true, "login", m.password)
-	return doTick()
+	return nil
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -70,9 +72,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmds  []tea.Cmd
 	)
 
+	if isUserInput(msg) {
+		m.activity.touch()
+	}
+
 	switch msg := msg.(type) {
-	case filesystem.TickMsg:
-		return m, doTick()
 	case tea.WindowSizeMsg:
 		m.height = msg.Height
 		m.width = msg.Width
@@ -110,7 +114,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case filesystem.SetRunningCmd:
 		m.runningCommand = string(msg)
 	case filesystem.OutputMsg:
-		m.output += m.outputStyle.Render("\n" + string(msg) + "\n")
+		m.appendOutput(m.outputStyle.Render("\n" + string(msg) + "\n"))
 	case glitch.Tick:
 		if m.runningCommand == "glitch" {
 			if m.glitchModel == nil {
@@ -125,10 +129,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case filesystem.ListActiveUsersMsg:
 		users := activeUsersSnapshot()
-		m.output += fmt.Sprintf("04:25:58 up 10 days, 23:21,  %d users,  load average: 0.10, 0.18, 0.10\n", len(users))
-		m.output += fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s\n", "USER", "TTY", "FROM", "LOGIN@", "IDLE", "JCPU", "PCPU WHAT")
+		m.appendOutput(fmt.Sprintf("04:25:58 up 10 days, 23:21,  %d users,  load average: 0.10, 0.18, 0.10\n", len(users)))
+		m.appendOutput(fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s\n", "USER", "TTY", "FROM", "LOGIN@", "IDLE", "JCPU", "PCPU WHAT"))
 		for i, u := range users {
-			m.output += fmt.Sprintf("%s\tpts/%d\t%s\t%s\t%s\t%s\t%s\n", u, i, "--", "--", "--", "--", "--")
+			m.appendOutput(fmt.Sprintf("%s\tpts/%d\t%s\t%s\t%s\t%s\t%s\n", u, i, "--", "--", "--", "--", "--"))
 		}
 	case filesystem.ClearOutputMsg:
 		m.output = ""
@@ -148,7 +152,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.environ["PWD"] = msg.Path
 		if !msg.Silent {
-			m.output += m.outputStyle.Render(fmt.Sprintf("\ncd %s\n", msg.Path))
+			m.appendOutput(m.outputStyle.Render(fmt.Sprintf("\ncd %s\n", msg.Path)))
 		}
 	case filesystem.HistoryListMsg:
 		max := 10
@@ -159,10 +163,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		list := m.history[:max]
 
 		for i := len(list) - 1; i >= 0; i-- {
-			m.output += m.outputStyle.Render(fmt.Sprintf("\n%d: %s", i, list[i]))
+			m.appendOutput(m.outputStyle.Render(fmt.Sprintf("\n%d: %s", i, list[i])))
 		}
 
-		m.output += m.outputStyle.Render("\n")
+		m.appendOutput(m.outputStyle.Render("\n"))
 	case ctf.QuitMsg:
 		m.viewport.SetContent("")
 		m.runningCommand = ""
@@ -183,16 +187,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				log.Debug(fmt.Sprintf("Command entered by %s:%s: %s", m.user, m.host, command))
 				m.historyIdx = 0
 				m.SetEventTime("enter")
-				m.output += m.historyStyle.Render(fmt.Sprintf("\n❯ %s\n", m.textInput.Value()))
+				m.appendOutput(m.historyStyle.Render(fmt.Sprintf("\n❯ %s\n", m.textInput.Value())))
 
 				// Preserving backslashes that shlex would otherwise strip in double quotes
 				// by escaping them for shlex.
-				re := regexp.MustCompile(`\\([^$"\\` + "`" + `\n])`)
-				escapedCommand := re.ReplaceAllString(command, `\\$0`)
+				escapedCommand := shellBackslashRe.ReplaceAllString(command, `\\$0`)
 
 				parts, err := shlex.Split(escapedCommand)
 				if err != nil {
-					m.output += m.outputStyle.Render(fmt.Sprintf("\nError parsing command: %s\n", err))
+					m.appendOutput(m.outputStyle.Render(fmt.Sprintf("\nError parsing command: %s\n", err)))
 					return m, tea.Batch(cmds...)
 				}
 
@@ -218,7 +221,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					default:
 						newCmd, err := filesystem.RunNode(m.currentDir, parts[0], parts[1:], m.user, m.group, m.environ)
 						if err != nil {
-							m.output += m.outputStyle.Render(fmt.Sprintf("\n%s\n", err))
+							m.appendOutput(m.outputStyle.Render(fmt.Sprintf("\n%s\n", err)))
 						} else if newCmd != nil {
 							cmds = append(cmds, *newCmd)
 						}
@@ -250,7 +253,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.textInput.SetValue(newVal)
 					m.textInput.SetCursor(len(newVal))
 				} else if len(matches) > 1 && len(matches) < 25 {
-					m.output += m.outputStyle.Render(fmt.Sprintf("\n%s\n", strings.Join(matches, "  ")))
+					m.appendOutput(m.outputStyle.Render(fmt.Sprintf("\n%s\n", strings.Join(matches, "  "))))
 				}
 			}
 		case "ctrl+c":
@@ -328,6 +331,103 @@ func (m model) View() tea.View {
 	}
 
 	return tea.NewView(fmt.Sprintf("%s\n%s\n%s\n", content, m.textInput.View(), m.quitStyle.Render(help)))
+}
+
+// Bounds on the scrollback kept in m.output so long-lived or spammy sessions
+// can't grow memory and per-frame render cost without limit. The line limit
+// alone isn't enough: a single huge line (e.g. a large curl body with no
+// newlines) would be retained in full, so a byte limit applies as well.
+const (
+	maxOutputLines = 500
+	maxOutputBytes = 128 * 1024
+)
+
+// appendOutput appends s to the session output and trims the oldest content
+// so at most max(maxOutputLines, 2*height) lines and
+// max(maxOutputBytes, 8*width*height) bytes (~two screens at ~4 bytes/cell)
+// are retained. Only the bottom of the output is ever visible, so trimming the
+// top doesn't change the screen.
+func (m *model) appendOutput(s string) {
+	m.output += s
+	m.output = trimLines(m.output, max(maxOutputLines, m.height*2))
+	m.output = trimBytes(m.output, max(maxOutputBytes, 8*m.width*m.height))
+}
+
+// trimBytes returns roughly the last limit bytes of s. The cut point is moved
+// forward as needed so it never lands inside an ANSI escape sequence or a
+// multi-byte UTF-8 rune, so the result may be slightly shorter than limit.
+func trimBytes(s string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	if len(s) <= limit {
+		return s
+	}
+	cut := skipPartialEscape(s, len(s)-limit)
+	for cut < len(s) && !utf8.RuneStart(s[cut]) {
+		cut++
+	}
+	return s[cut:]
+}
+
+// skipPartialEscape returns cut, or the index just past the escape sequence
+// that cut falls inside of. It handles CSI (ESC [ ... final byte) sequences,
+// which lipgloss uses for styling, and OSC (ESC ] ... BEL or ESC \) sequences.
+func skipPartialEscape(s string, cut int) int {
+	const lookback = 256 // far longer than any styling sequence we emit
+	start := max(0, cut-lookback)
+	esc := strings.LastIndexByte(s[start:cut], '\x1b')
+	if esc < 0 {
+		return cut
+	}
+	esc += start
+	if esc+1 >= len(s) {
+		return len(s)
+	}
+
+	end := -1 // index just past the end of the sequence
+	switch s[esc+1] {
+	case '[':
+		for k := esc + 2; k < len(s); k++ {
+			if s[k] >= 0x40 && s[k] <= 0x7e {
+				end = k + 1
+				break
+			}
+		}
+	case ']':
+		for k := esc + 2; k < len(s); k++ {
+			if s[k] == '\a' {
+				end = k + 1
+				break
+			}
+			if s[k] == '\x1b' && k+1 < len(s) && s[k+1] == '\\' {
+				end = k + 2
+				break
+			}
+		}
+	default:
+		end = esc + 2 // two-byte escape (e.g. ESC c)
+	}
+
+	if end < 0 {
+		return len(s) // unterminated sequence; drop it entirely
+	}
+	return max(cut, end)
+}
+
+// trimLines returns the last limit lines of s (split on '\n').
+func trimLines(s string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	idx := len(s)
+	for range limit {
+		idx = strings.LastIndexByte(s[:idx], '\n')
+		if idx < 0 {
+			return s
+		}
+	}
+	return s[idx+1:]
 }
 
 func (m model) EventTime(event string) *time.Time {

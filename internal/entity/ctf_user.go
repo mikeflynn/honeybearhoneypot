@@ -1,6 +1,7 @@
 package entity
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -61,35 +62,92 @@ func (u *CTFUser) Load() error {
 	return fmt.Errorf("user not found")
 }
 
-func (u *CTFUser) Save() error {
-	query := `INSERT INTO ctf_users (username, password, points) VALUES (?, ?, ?) ON CONFLICT(username) DO UPDATE SET password=excluded.password, points=excluded.points`
-	return db.MakeWrite(query, u.Username, u.Password, u.Points)
+// ErrUsernameTaken is returned by Create when the username already exists.
+var ErrUsernameTaken = errors.New("username already taken")
+
+// Create inserts a new user with zero points. Unlike Save it never modifies an
+// existing row, so two people registering the same name at the same moment
+// can't overwrite each other's password; the loser gets ErrUsernameTaken.
+func (u *CTFUser) Create() error {
+	if u.Username == "" {
+		return fmt.Errorf("username required")
+	}
+	res, err := db.MakeWriteResult(
+		"INSERT INTO ctf_users (username, password, points) VALUES (?, ?, 0) ON CONFLICT(username) DO NOTHING",
+		u.Username, u.Password)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrUsernameTaken
+	}
+	u.Points = 0
+	return nil
 }
 
+// AddPoints atomically increments the user's stored points and refreshes
+// u.Points with the resulting total, so concurrent sessions for the same user
+// can't overwrite each other's increments.
 func (u *CTFUser) AddPoints(p int) error {
-	u.Points += p
-	return db.MakeWrite("UPDATE ctf_users SET points=? WHERE username=?", u.Points, u.Username)
+	rows, err := db.MakeQuery(
+		"UPDATE ctf_users SET points = points + ? WHERE username = ? RETURNING points",
+		p, u.Username)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		return fmt.Errorf("user not found")
+	}
+	return rows.Scan(&u.Points)
 }
 
+// CompleteTask records the task and awards its points in one transaction, so
+// a task can be credited at most once and its points are never lost or
+// double-counted, even when the same user submits from two sessions at once.
+// On success u.Points holds the new stored total.
 func (u *CTFUser) CompleteTask(task string, points int) error {
 	if u.Username == "" {
 		return fmt.Errorf("username required")
 	}
 
-	rows, err := db.MakeQuery("SELECT 1 FROM ctf_user_tasks WHERE username=? AND task=?", u.Username, task)
+	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	if rows.Next() {
+	defer tx.Rollback() // no-op after a successful Commit
+
+	// UNIQUE(username, task) makes this the single source of truth for
+	// "already completed", with no separate check-then-insert race.
+	res, err := tx.Exec(
+		"INSERT INTO ctf_user_tasks (username, task, points) VALUES (?, ?, ?) ON CONFLICT(username, task) DO NOTHING",
+		u.Username, task, points)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
 		return fmt.Errorf("task already completed")
 	}
 
-	if err := db.MakeWrite("INSERT INTO ctf_user_tasks (username, task, points) VALUES (?, ?, ?)", u.Username, task, points); err != nil {
+	var total int
+	if err := tx.QueryRow(
+		"UPDATE ctf_users SET points = points + ? WHERE username = ? RETURNING points",
+		points, u.Username).Scan(&total); err != nil {
 		return err
 	}
 
-	return u.AddPoints(points)
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	u.Points = total
+	return nil
 }
 
 // CompletedTasks returns a list of task names the user has finished.

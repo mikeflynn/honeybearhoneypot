@@ -87,3 +87,42 @@ func TestRateLimiterWindowReset(t *testing.T) {
 	}
 	rl.mu.Unlock()
 }
+
+func TestRateLimiterSweepsExpiredEntries(t *testing.T) {
+	rl := &RateLimiter{
+		limits:      make(map[string]*clientState),
+		window:      time.Second,
+		maxRequests: 1,
+		banDuration: time.Hour,
+	}
+	now := time.Now()
+	rl.limits["expired"] = &clientState{count: 1, firstSeen: now.Add(-time.Minute)}
+	rl.limits["active"] = &clientState{count: 1, firstSeen: now}
+	rl.limits["banned"] = &clientState{count: 5, firstSeen: now.Add(-time.Minute), bannedUntil: now.Add(time.Hour)}
+	rl.limits["ban-over"] = &clientState{count: 5, firstSeen: now.Add(-time.Hour), bannedUntil: now.Add(-time.Second)}
+
+	// lastSweep is zero, so the next Check sweeps.
+	rl.Check("new")
+
+	for _, ip := range []string{"expired", "ban-over"} {
+		if _, ok := rl.limits[ip]; ok {
+			t.Errorf("%s should have been swept", ip)
+		}
+	}
+	for _, ip := range []string{"active", "banned", "new"} {
+		if _, ok := rl.limits[ip]; !ok {
+			t.Errorf("%s should have been kept", ip)
+		}
+	}
+
+	// Sweeping must not lift an active ban.
+	if rl.Check("banned") {
+		t.Errorf("banned IP should still be blocked after sweep")
+	}
+	if got := rl.BannedUntil("banned"); !got.After(now) {
+		t.Errorf("BannedUntil(banned) = %v, want a future time", got)
+	}
+	if got := rl.BannedUntil("unknown"); !got.IsZero() {
+		t.Errorf("BannedUntil(unknown) = %v, want zero", got)
+	}
+}

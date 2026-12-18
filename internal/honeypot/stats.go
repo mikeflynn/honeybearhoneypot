@@ -76,8 +76,7 @@ func StatUsersAllTime() int {
 }
 
 func StatMaxUsers() int {
-	// This should up updated to subscribe to the options change
-	// and update the value on change rather than querying the database each time.
+	// Served from the in-memory option cache, so this is cheap to call often.
 	maxUsers := entity.OptionGetInt(entity.KeyPotMaxUsers)
 
 	if maxUsers == 0 {
@@ -88,5 +87,5 @@ func StatMaxUsers() int {
 }
 
 func StatTunnelActive() int {
-	return tunnelActive
+	return int(tunnelActive.Load())
 }

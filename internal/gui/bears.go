@@ -75,37 +75,40 @@ func (b *Bear) GetImage() *canvas.Image {
 
 type Bears []Bear
 
+// GetBear returns a pointer into b (not a copy) so the per-bear image cache
+// persists across lookups.
 func (b Bears) GetBear(name string) *Bear {
-	for _, bear := range b {
-		if bear.Name == name {
-			return &bear
+	for i := range b {
+		if b[i].Name == name {
+			return &b[i]
 		}
 	}
 	return nil
 }
 
+// GetBearByCategory returns a random bear matching the category (and any of
+// the given subcategories). The result points into b so its image cache
+// persists across lookups.
 func (b Bears) GetBearByCategory(category string, subCategory ...string) *Bear {
 	log.Debug("GetBearByCategory", "category", category, "subCategory", subCategory)
 
-	var bears []Bear
-	if category == "" {
-		bears = b
-	} else {
-		for _, bear := range b {
-			if bear.Category == category {
-				if len(subCategory) > 0 && slices.Contains(subCategory, bear.SubCategory) {
-					bears = append(bears, bear)
-				} else if len(subCategory) == 0 || subCategory[0] == "" {
-					bears = append(bears, bear)
-				}
+	var matches []*Bear
+	for i := range b {
+		bear := &b[i]
+		if category == "" {
+			matches = append(matches, bear)
+		} else if bear.Category == category {
+			if len(subCategory) > 0 && slices.Contains(subCategory, bear.SubCategory) {
+				matches = append(matches, bear)
+			} else if len(subCategory) == 0 || subCategory[0] == "" {
+				matches = append(matches, bear)
 			}
 		}
 	}
 
 	// Return a single random bear
-	if len(bears) > 0 {
-		randomIndex := rand.Intn(len(bears))
-		return &bears[randomIndex]
+	if len(matches) > 0 {
+		return matches[rand.Intn(len(matches))]
 	}
 
 	return nil

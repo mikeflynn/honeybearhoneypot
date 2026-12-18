@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -26,7 +27,6 @@ import (
 	"charm.land/wish/v2/logging"
 	"github.com/charmbracelet/ssh"
 	"github.com/mikeflynn/honeybearhoneypot/internal/config"
-	"github.com/mikeflynn/honeybearhoneypot/internal/entity"
 	"github.com/mikeflynn/honeybearhoneypot/internal/honeypot/confetti"
 	"github.com/mikeflynn/honeybearhoneypot/internal/honeypot/ctf"
 	"github.com/mikeflynn/honeybearhoneypot/internal/honeypot/embedded"
@@ -48,7 +48,6 @@ var (
 	activeUsers      []string
 	usersThisSession int = 0
 	activeUsersMu    sync.Mutex
-	tunnelActive     int = -1 // -1 = not configured, 0 = not connected, 1 = connected
 
 	// Config
 	potPort                 string          // Primary port the honey pot will answer on.
@@ -61,6 +60,12 @@ var (
 	tunnelRemoteForwardPort = "8022"        // Port to open on the *remote* server for forwarding
 	knownHostsPath          = ""            // Path to known hosts file.
 )
+
+// tunnelActive is written by the tunnel goroutine and read by the GUI.
+// -1 = not configured, 0 = not connected, 1 = connected.
+var tunnelActive atomic.Int32
+
+func init() { tunnelActive.Store(-1) }
 
 func addActiveUser(user string) {
 	activeUsersMu.Lock()
@@ -121,7 +126,7 @@ func SetTunnel(host *string, keyPath *string, bindAddr *string, remotePort *stri
 		return nil
 	}
 
-	tunnelActive = 0 // Not connected yet.
+	tunnelActive.Store(0) // Not connected yet.
 
 	parts := strings.Split(*host, "@")
 	if len(parts) < 2 {
@@ -151,8 +156,13 @@ func SetTunnel(host *string, keyPath *string, bindAddr *string, remotePort *stri
 	return nil
 }
 
-func withProxyProtocol() ssh.Option {
+// withConnSetup prepares each new connection: it starts the login timer and
+// detects a PROXY protocol header. Both live in one callback because
+// ssh.WrapConn keeps only a single connection callback.
+func withConnSetup(grace time.Duration) ssh.Option {
 	return ssh.WrapConn(func(ctx ssh.Context, conn net.Conn) net.Conn {
+		guardLogin(ctx, conn, grace)
+
 		// Set short deadline to peek for PROXY header
 		conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
 
@@ -246,17 +256,18 @@ func StartHoneyPot(appConfigDir string) {
 	usersThisSession = 0
 	activeUsersMu.Unlock()
 
+	// Build the fake filesystem once. The tree is read-only after this, so all
+	// sessions share it rather than rebuilding (and racing on) the globals.
+	filesystem.Initialize()
+
 	s, err := wish.NewServer(
 		wish.WithAddress(net.JoinHostPort(host, potPort)),
-		withProxyProtocol(),
+		withConnSetup(loginGraceTime),
 		wish.WithHostKeyPath(appConfigDir+"/.ssh/id_ed25519"),
 		wish.WithPasswordAuth(func(ctx ssh.Context, password string) bool {
-			currentMax := entity.OptionGetInt(entity.KeyPotMaxUsers)
-			if currentMax == 0 {
-				currentMax = defaultMaxUsers
-			}
-
-			if activeUsersLen()+1 > currentMax {
+			// Per-IP rate limit, then an atomic user-slot reservation (see
+			// login.go and slots.go).
+			if !defaultLoginPolicy().allow(ctx) {
 				return false
 			}
 
@@ -281,7 +292,7 @@ func StartHoneyPot(appConfigDir string) {
 
 					next(s)
 
-					unregisterSession(s.Context().SessionID())
+					unregisterSession(s)
 					removeActiveUser(s.User())
 				}
 			},
@@ -289,6 +300,7 @@ func StartHoneyPot(appConfigDir string) {
 			execMiddleware,
 			logging.Middleware(),
 			elapsed.Middleware(),
+			slotMiddleware, // outermost: wish wraps in order, so last runs first
 		),
 	)
 	if err != nil {
@@ -370,8 +382,6 @@ func teaHandler(s ssh.Session) (tea.Model, []tea.ProgramOption) {
 		initialOutput = string(out)
 	}
 
-	filesystem.Initialize()
-
 	user := s.Context().User()
 	password, _ := s.Context().Value(passwordCtxKey).(string)
 
@@ -406,6 +416,7 @@ func teaHandler(s ssh.Session) (tea.Model, []tea.ProgramOption) {
 		helpText:   "Type 'help' to see some commands; Use up/down for history.",
 		historyIdx: 0,
 		history:    []string{},
+		activity:   newActivity(),
 	}
 
 	return m, bubbletea.MakeOptions(s)
@@ -414,7 +425,10 @@ func teaHandler(s ssh.Session) (tea.Model, []tea.ProgramOption) {
 func teaProgramHandler(s ssh.Session) *tea.Program {
 	m, opts := teaHandler(s)
 	p := tea.NewProgram(m, opts...)
-	registerSession(s.Context().SessionID(), p)
+	registerSession(s, p)
+	if mm, ok := m.(model); ok {
+		startIdleWatch(s, p, mm.activity, mm.user, mm.host, s.Context().Done())
+	}
 	return p
 }
 
@@ -431,10 +445,4 @@ func convertTasks(t []config.Task) []ctf.Task {
 		}
 	}
 	return out
-}
-
-func doTick() tea.Cmd {
-	return tea.Tick(time.Second, func(t time.Time) tea.Msg {
-		return filesystem.TickMsg(t)
-	})
 }

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"charm.land/log/v2"
 	"github.com/mikeflynn/honeybearhoneypot/internal/config"
@@ -123,6 +124,11 @@ func main() {
 		}
 	}
 
+	if cfg.IdleTimeout != 0 {
+		// Negative values disable the shell idle timeout.
+		honeypot.SetShellIdleTimeout(time.Duration(cfg.IdleTimeout) * time.Second)
+	}
+
 	honeypot.SetPort(primaryPort)
 	host := cfg.Tunnel
 	key := cfg.TunnelKey
@@ -169,6 +175,7 @@ func setup() string {
 	db.Initialize(
 		appConfigDir,
 		entity.EventInitialization(),
+		entity.EventIndexes,
 		entity.OptionInitialization(),
 		entity.CTFUserInit,
 		entity.CTFUserTaskInit,
