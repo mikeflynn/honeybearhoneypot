@@ -174,31 +174,47 @@ func StartGUI(fullscreen bool, overrideWidth, overrideHeight float32) {
 	shownBear := currentBear
 
 	mouth := newMouthAnimator()
-	talkViews := map[string]*talkingView{} // by bear name
+	eyes := newEyeAnimator()
+	faces := map[string]*faceView{} // by bear name
 
-	cel := newCelebration()
+	cel := newCelebration(activeDetail())
+
+	// present puts bear on screen and starts its mouth and eyes moving, if
+	// it has the patches for them. Main thread only. The patches are cached
+	// by the bear loop, which loads them off the main thread first.
+	present := func(bear *Bear) {
+		img := showBear(bear)
+		if img == nil {
+			return
+		}
+		face := faces[bear.Name]
+		if face == nil {
+			face = newFaceView(img, loadMouthPatch(bear), loadEyes(bear))
+			faces[bear.Name] = face
+		}
+		if background.Objects[0] == face.view {
+			return
+		}
+		background.Objects[0] = face.view
+		background.Refresh()
+		shownBear = bear
+		mouth.Start(face)
+		eyes.Start(face)
+	}
+
 	celebrate = func(event *entity.Event, force bool) {
 		ret := bears.GetBear("Cool")
 		started := cel.Play(shownBear, ret, event, force, func() {
 			// The celebration ends with ret filling the screen; leave it there.
-			if img := showBear(ret); img != nil {
-				background.Objects[0] = img
-				background.Refresh()
-				shownBear = ret
-			}
+			present(ret)
 		})
 		if !started {
 			return
 		}
 		// Calm the face down first: the bear sets off looking happy.
+		present(bears.GetBear(closedMouthBear))
 		mouth.Stop()
-		if happy := bears.GetBear(closedMouthBear); shownBear != happy {
-			if img := showBear(happy); img != nil {
-				background.Objects[0] = img
-				background.Refresh()
-				shownBear = happy
-			}
-		}
+		eyes.Stop()
 	}
 
 	if DebugUI {
@@ -242,6 +258,9 @@ func StartGUI(fullscreen bool, overrideWidth, overrideHeight float32) {
 					feed.Add(event)
 					if event.Type == "taskCompleted" {
 						celebrate(event, false)
+					}
+					if !cel.playing {
+						eyes.Glance() // look over at the new card
 					}
 				})
 
@@ -323,9 +342,11 @@ func StartGUI(fullscreen bool, overrideWidth, overrideHeight float32) {
 				}
 			}
 
-			// Talking bears get a closed-mouth frame; making it decodes
-			// images, so do it here rather than on the main thread.
-			mouthPatch := loadMouthPatch(newBear)
+			// Load the bear's mouth and eye patches (cached; making them
+			// decodes images, so it's done here rather than on the main
+			// thread, where present uses them).
+			loadMouthPatch(newBear)
+			loadEyes(newBear)
 
 			fyne.Do(func() {
 				// Update the current user count
@@ -349,29 +370,9 @@ func StartGUI(fullscreen bool, overrideWidth, overrideHeight float32) {
 				dataOverlays.Refresh()
 
 				// Update the bear, unless the celebration has the screen.
-				// Images are cached per bear, so only swap/refresh when it changed.
-				var view fyne.CanvasObject
-				var talking *talkingView
-				if img := showBear(newBear); img != nil {
-					view = img
-					if mouthPatch != nil {
-						talking = talkViews[newBear.Name]
-						if talking == nil {
-							talking = newTalkingView(img, mouthPatch)
-							talkViews[newBear.Name] = talking
-						}
-						view = talking.view
-					}
-				}
-				if view != nil && !cel.playing && background.Objects[0] != view {
-					background.Objects[0] = view
-					background.Refresh()
-					shownBear = newBear
-					if talking != nil {
-						mouth.Start(talking)
-					} else {
-						mouth.Stop()
-					}
+				// Views are cached per bear; present only swaps on a change.
+				if !cel.playing {
+					present(newBear)
 				}
 
 				// Prevent layout-driven window growth (e.g. from notification content width)

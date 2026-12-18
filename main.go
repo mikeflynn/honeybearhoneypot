@@ -147,6 +147,7 @@ func main() {
 		}
 
 		gui.DebugUI = cfg.DebugUI
+		gui.LiteAnimations = cfg.LiteAnimations
 		gui.StartGUI(cfg.FullScreen, float32(cfg.Width), float32(cfg.Height))
 	} else {
 		honeypot.StartHoneyPot(appConfigDir)

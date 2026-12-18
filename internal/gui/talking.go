@@ -12,8 +12,6 @@ import (
 
 	"charm.land/log/v2"
 	fyne "fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/canvas"
-	"fyne.io/fyne/v2/container"
 )
 
 // Talking bears move their mouths. All the talk images share the open grin
@@ -197,39 +195,6 @@ func makeMouthPatch(b *Bear) image.Image {
 	return closedMouthPatch(talk, closed)
 }
 
-// talkingView is a talking bear: its image with the closed-mouth patch on
-// top (hidden while the mouth is open).
-type talkingView struct {
-	view  *fyne.Container
-	patch *canvas.Image
-}
-
-func newTalkingView(face *canvas.Image, patch image.Image) *talkingView {
-	p := canvas.NewImageFromImage(patch)
-	p.FillMode = canvas.ImageFillStretch
-	p.Hide()
-	return &talkingView{
-		view:  container.New(&mouthLayout{}, face, p),
-		patch: p,
-	}
-}
-
-// mouthLayout stretches the face over the whole area and puts the patch
-// over the mouth region, scaled the same way.
-type mouthLayout struct{}
-
-func (mouthLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
-	sx, sy := size.Width/templateW, size.Height/templateH
-	objects[0].Move(fyne.NewPos(0, 0))
-	objects[0].Resize(size)
-	objects[1].Move(fyne.NewPos(float32(mouthRegion.Min.X)*sx, float32(mouthRegion.Min.Y)*sy))
-	objects[1].Resize(fyne.NewSize(float32(mouthRegion.Dx())*sx, float32(mouthRegion.Dy())*sy))
-}
-
-func (mouthLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
-	return objects[0].MinSize()
-}
-
 // mouthAnimator opens and closes a talking bear's mouth. Its methods run on
 // the Fyne main thread; timers hop back to it with fyne.Do.
 type mouthAnimator struct {
@@ -247,9 +212,13 @@ func newMouthAnimator() *mouthAnimator {
 	}
 }
 
-// Start makes tv talk until Stop (or another Start).
-func (m *mouthAnimator) Start(tv *talkingView) {
+// Start makes f talk until Stop (or another Start). A face without a
+// mouth patch just stops whatever was talking.
+func (m *mouthAnimator) Start(f *faceView) {
 	m.gen++
+	if f == nil || f.mouth == nil {
+		return
+	}
 	gen := m.gen
 	next := m.speech()
 	var step func()
@@ -258,11 +227,7 @@ func (m *mouthAnimator) Start(tv *talkingView) {
 			return
 		}
 		open, d := next()
-		if open {
-			tv.patch.Hide()
-		} else {
-			tv.patch.Show()
-		}
+		setVisible(f.mouth, !open)
 		m.after(d, step)
 	}
 	step()

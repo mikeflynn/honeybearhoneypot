@@ -24,7 +24,6 @@ const (
 	plateHeightFrac = 0.19
 	plateTopFrac    = 0.035
 	plateShadow     = 0.07 // the drop shadow under the plate, of its height
-	plateQ          = 2.0  // pixels per dp in the plate image
 
 	tPlateDrop   = tLaunch + 0.45
 	plateFall    = 0.36 // seconds from above the screen to the slam
@@ -32,8 +31,7 @@ const (
 	tPlateLeave  = tFlyEnd - 0.75
 	plateLeaving = 0.55 // seconds to fall off the bottom of the screen
 
-	dustCount = 26
-	dustLife  = 0.75
+	dustLife = 0.75
 )
 
 var (
@@ -84,7 +82,7 @@ func (s stage) plate(t float64) (bool, float32) {
 
 // dust puffs out from under the plate's bottom edge when it slams down.
 func (s stage) dust(t float64) []particle {
-	out := make([]particle, dustCount)
+	out := make([]particle, s.d.Dust)
 	age := t - tPlateSlam
 	if age < 0 || age > dustLife {
 		return out
@@ -122,12 +120,11 @@ func loadStampFont() (*sfnt.Font, error) {
 	return stampFont, stampFontErr
 }
 
-// buildPlate draws the steel plate, w×h dp (its shadow included), at
-// plateQ pixels per dp.
-func buildPlate(size fyne.Size, text string) (*image.RGBA, error) {
-	r := newStage(size).plateRect()
-	W := int(math.Ceil(float64(r.W) * plateQ))
-	Htotal := int(math.Ceil(float64(r.H) * plateQ))
+// buildPlate draws the steel plate (its shadow included) at q pixels per dp.
+func buildPlate(size fyne.Size, text string, q float64) (*image.RGBA, error) {
+	r := newStage(size, fullDetail).plateRect()
+	W := int(math.Ceil(float64(r.W) * q))
+	Htotal := int(math.Ceil(float64(r.H) * q))
 	H := int(float64(Htotal) / (1 + plateShadow))
 	img := image.NewRGBA(image.Rect(0, 0, W, Htotal))
 

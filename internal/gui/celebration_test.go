@@ -22,14 +22,14 @@ func near(a, b float64) bool { return math.Abs(a-b) < 0.01 }
 // At the start and the end the head is exactly the face on screen: the
 // face template fills the window.
 func TestCelebrationStartsAndEndsAsTheFaceOnScreen(t *testing.T) {
-	s := newStage(celebSize)
+	s := newStage(celebSize, fullDetail)
 	hx, hy := s.home()
 	for _, tc := range []struct {
 		t      float64
 		ret    bool
 		reason string
 	}{{0, false, "start"}, {celebTotal, true, "end"}} {
-		f := celebrationFrame(tc.t, celebSize).Figure
+		f := celebrationFrame(tc.t, celebSize, fullDetail).Figure
 		if f.Pose != poseStand || f.Return != tc.ret {
 			t.Fatalf("%s: pose %v return %v", tc.reason, f.Pose, f.Return)
 		}
@@ -58,16 +58,16 @@ func TestHeadCoversTheScreenAtFullSize(t *testing.T) {
 }
 
 func TestCelebrationStepsBackThenFlies(t *testing.T) {
-	s := newStage(celebSize)
+	s := newStage(celebSize, fullDetail)
 	prev := math.Inf(1)
 	for ms := int(tLeanEnd * 1000); ms <= int(tBackEnd*1000); ms += 20 {
-		f := celebrationFrame(float64(ms)/1000, celebSize).Figure
+		f := celebrationFrame(float64(ms)/1000, celebSize, fullDetail).Figure
 		if f.SX > prev+1e-9 {
 			t.Fatalf("t=%dms: bear got bigger while stepping back", ms)
 		}
 		prev = f.SX
 	}
-	f := celebrationFrame(tBackEnd, celebSize).Figure
+	f := celebrationFrame(tBackEnd, celebSize, fullDetail).Figure
 	if !near(f.SX, s.kStand*s.sx0) {
 		t.Fatalf("after stepping back scale %v, want standing %v", f.SX, s.kStand*s.sx0)
 	}
@@ -76,18 +76,18 @@ func TestCelebrationStepsBackThenFlies(t *testing.T) {
 	if whole.X < 0 || whole.Y < 0 || whole.X+whole.W > celebSize.Width || whole.Y+whole.H > celebSize.Height {
 		t.Fatalf("standing bear %+v doesn't fit the %v window", whole, celebSize)
 	}
-	if p := celebrationFrame(tLaunch+0.01, celebSize).Figure.Pose; p != poseFly {
+	if p := celebrationFrame(tLaunch+0.01, celebSize, fullDetail).Figure.Pose; p != poseFly {
 		t.Fatalf("pose after launch = %v, want flying", p)
 	}
 }
 
 func TestCelebrationFlightLapsAndLanding(t *testing.T) {
-	s := newStage(celebSize)
+	s := newStage(celebSize, fullDetail)
 	wraps := 0
 	prevX := math.Inf(-1)
 	var sizes []float64
 	for ms := int(tLaunch*1000) + 1; ms < int(tFlyEnd*1000); ms += 10 {
-		f := celebrationFrame(float64(ms)/1000, celebSize).Figure
+		f := celebrationFrame(float64(ms)/1000, celebSize, fullDetail).Figure
 		if f.AX < prevX-float64(celebSize.Width)/2 {
 			wraps++
 			sizes = append(sizes, f.SX)
@@ -104,12 +104,12 @@ func TestCelebrationFlightLapsAndLanding(t *testing.T) {
 		t.Fatalf("the fly-by (%v) should be bigger than the far pass (%v)", sizes[0], sizes[1])
 	}
 
-	land := celebrationFrame(tFlyEnd, celebSize).Figure
+	land := celebrationFrame(tFlyEnd, celebSize, fullDetail).Figure
 	ax, ay := s.standing(s.kStand)
 	if land.Pose != poseStand || !near(land.AX, ax) || !near(land.SX, s.kStand*s.sx0) || land.AY > ay+1e-6 {
 		t.Fatalf("landed as %+v, want standing in the middle", land)
 	}
-	if f := celebrationFrame(tShades+0.1, celebSize).Figure; !f.Return || f.Frame != standCheer {
+	if f := celebrationFrame(tShades+0.1, celebSize, fullDetail).Figure; !f.Return || f.Frame != standCheer {
 		t.Fatalf("after the sunglasses: %+v, want the returning face, cheering", f)
 	}
 }
@@ -125,19 +125,19 @@ func visibleSegments(f celebFrame) int {
 }
 
 func TestCelebrationRainbowGrowsAndRetracts(t *testing.T) {
-	if n := visibleSegments(celebrationFrame(tLaunch, celebSize)); n != 0 {
+	if n := visibleSegments(celebrationFrame(tLaunch, celebSize, fullDetail)); n != 0 {
 		t.Fatalf("rainbow has %d segments at takeoff, want 0", n)
 	}
-	mid := celebrationFrame((tLap1End+tLap2End)/2, celebSize)
-	if n := visibleSegments(mid); n < trailSamples/2 {
-		t.Fatalf("rainbow has %d segments mid-flight, want most of %d", n, trailSamples-1)
+	mid := celebrationFrame((tLap1End+tLap2End)/2, celebSize, fullDetail)
+	if n := visibleSegments(mid); n < fullDetail.TrailSamples/2 {
+		t.Fatalf("rainbow has %d segments mid-flight, want most of %d", n, fullDetail.TrailSamples-1)
 	}
-	if n := visibleSegments(celebrationFrame(tFlyEnd-0.01, celebSize)); n > 2 {
+	if n := visibleSegments(celebrationFrame(tFlyEnd-0.01, celebSize, fullDetail)); n > 2 {
 		t.Fatalf("rainbow has %d segments as the bear lands, want it reeled in", n)
 	}
 
 	// The newest segment leaves from the bear's rear.
-	f := celebrationFrame(tLap0End+0.5, celebSize)
+	f := celebrationFrame(tLap0End+0.5, celebSize, fullDetail)
 	rear := f.Figure.AX + rainbowX*f.Figure.SX
 	if first := f.Trail[0]; !first.Visible || math.Abs(float64(first.X)-rear) > float64(first.W)+float64(first.Band) {
 		t.Fatalf("newest segment %+v, rear of the bear at %v", first, rear)
@@ -145,10 +145,10 @@ func TestCelebrationRainbowGrowsAndRetracts(t *testing.T) {
 }
 
 func TestCelebrationPlateDropsSlamsAndLeaves(t *testing.T) {
-	s := newStage(celebSize)
+	s := newStage(celebSize, fullDetail)
 	base := s.plateRect().Y
 	at := func(t float64) (bool, float32) {
-		f := celebrationFrame(t, celebSize)
+		f := celebrationFrame(t, celebSize, fullDetail)
 		return f.Plate, f.PlateY
 	}
 	if on, _ := at(tLaunch); on {
@@ -168,14 +168,14 @@ func TestCelebrationPlateDropsSlamsAndLeaves(t *testing.T) {
 		}
 	}
 	// It slams: dust and a shake.
-	f := celebrationFrame(tPlateSlam+0.05, celebSize)
+	f := celebrationFrame(tPlateSlam+0.05, celebSize, fullDetail)
 	dust := 0
 	for _, p := range f.Dust {
 		if p.Visible {
 			dust++
 		}
 	}
-	if dust < dustCount/2 || (f.ShakeX == 0 && f.ShakeY == 0) {
+	if dust < fullDetail.Dust/2 || (f.ShakeX == 0 && f.ShakeY == 0) {
 		t.Fatalf("slam: %d dust, shake %v,%v", dust, f.ShakeX, f.ShakeY)
 	}
 	// And it's gone by the landing.
@@ -185,12 +185,12 @@ func TestCelebrationPlateDropsSlamsAndLeaves(t *testing.T) {
 }
 
 func TestBuildPlate(t *testing.T) {
-	img, err := buildPlate(celebSize, bannerText)
+	img, err := buildPlate(celebSize, bannerText, fullDetail.PlateQ)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := newStage(celebSize).plateRect()
-	if img.Bounds().Dx() != int(math.Ceil(float64(r.W)*plateQ)) {
+	r := newStage(celebSize, fullDetail).plateRect()
+	if img.Bounds().Dx() != int(math.Ceil(float64(r.W)*fullDetail.PlateQ)) {
 		t.Fatalf("plate %v for %v", img.Bounds(), r)
 	}
 	// Mostly steel with plenty of dark stamped letters across the middle.
@@ -262,7 +262,7 @@ func TestMipChainHalves(t *testing.T) {
 
 func newTestCelebration(t *testing.T) (*celebration, *time.Time) {
 	test.NewTempApp(t).Settings().SetTheme(&touchTheme{})
-	c := newCelebration()
+	c := newCelebration(fullDetail)
 	c.background = func(prepare func() func()) { prepare()() }
 	c.settle = 0
 	now := time.Unix(1000, 0)
@@ -338,13 +338,18 @@ func TestCelebrationAlwaysDepartsAsHappy(t *testing.T) {
 //
 //	CELEBRATION_FRAMES=/some/dir go test ./internal/gui -run TestWriteCelebrationFrames
 //
-// CELEBRATION_STEP sets the seconds between frames (default 0.25).
+// CELEBRATION_STEP sets the seconds between frames (default 0.25), and
+// CELEBRATION_LITE=1 renders the lite version.
 func TestWriteCelebrationFrames(t *testing.T) {
 	dir := os.Getenv("CELEBRATION_FRAMES")
 	if dir == "" {
 		t.Skip("set CELEBRATION_FRAMES to a directory to write frames")
 	}
 	c, _ := newTestCelebration(t)
+	if os.Getenv("CELEBRATION_LITE") != "" {
+		c = newCelebration(liteDetail)
+		c.background = func(prepare func() func()) { prepare()() }
+	}
 	bg := showBear(bears.GetBear("Happy"))
 	win := test.NewWindow(container.NewStack(bg, c.root))
 	defer win.Close()
@@ -372,5 +377,44 @@ func TestWriteCelebrationFrames(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.Close()
+	}
+}
+
+func TestLiteCelebration(t *testing.T) {
+	if lite, full := liteDetail.objects(), fullDetail.objects(); lite*5/2 > full {
+		t.Fatalf("lite moves %d objects, full %d: want well under half", lite, full)
+	}
+	// The rainbow stays about as long.
+	if l, f := float64(liteDetail.TrailSamples-1)*liteDetail.TrailInterval,
+		float64(fullDetail.TrailSamples-1)*fullDetail.TrailInterval; l < f*0.8 || l > f*1.2 {
+		t.Fatalf("lite rainbow %.2fs of flight, full %.2fs", l, f)
+	}
+	// The overlay's objects match the frames' particles all the way through.
+	test.NewTempApp(t).Settings().SetTheme(&touchTheme{})
+	c := newCelebration(liteDetail)
+	c.background = func(prepare func() func()) { prepare()() }
+	c.settle = 0
+	art, err := c.prepareArt(bears.GetBear("Happy"), bears.GetBear("Cool"), celebSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.load(art, "test")
+	for ts := 0.0; ts <= celebTotal; ts += 0.05 {
+		c.apply(ts)
+	}
+	if w := art.plate.Bounds().Dx(); w != int(math.Ceil(float64(newStage(celebSize, liteDetail).plateRect().W))) {
+		t.Fatalf("lite plate is %dpx wide, want 1 pixel per dp", w)
+	}
+}
+
+func TestActiveDetail(t *testing.T) {
+	defer func(v bool) { LiteAnimations = v }(LiteAnimations)
+	LiteAnimations = false
+	if activeDetail() != fullDetail {
+		t.Fatal("full detail by default")
+	}
+	LiteAnimations = true
+	if activeDetail() != liteDetail {
+		t.Fatal("lite detail when LiteAnimations is set")
 	}
 }

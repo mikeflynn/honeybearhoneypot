@@ -32,16 +32,17 @@ import (
 
 // Timeline, in seconds from the start.
 const (
-	tLeanEnd   = 0.35 // leaned in toward the screen
-	tBackEnd   = 2.35 // three steps back; the whole bear is in view
-	tLaunch    = 2.75 // crouched, and off it goes
-	tLap0End   = 3.55 // out the right side
-	tLap1End   = 5.05 // the close fly-by
-	tLap2End   = 7.35 // the far-away pass
-	tFlyEnd    = 9.35 // landed in the middle
-	tLandEnd   = 9.75 // landing squash
-	tShades    = 9.85 // sunglasses on
-	tCheerEnd  = 10.6 // arms up
+	tLeanEnd  = 0.35 // leaned in toward the screen
+	tBackEnd  = 2.35 // three steps back; the whole bear is in view
+	tLaunch   = 2.75 // crouched, and off it goes
+	tLap0End  = 3.55 // out the right side
+	tLap1End  = 5.05 // the close fly-by
+	tLap2End  = 7.35 // the far-away pass
+	tFlyEnd   = 9.35 // landed in the middle
+	tLandEnd  = 9.75 // landing squash
+	tShades   = 9.85 // sunglasses on
+	tCheerEnd = 10.6 // arms up
+
 	celebTotal = 12.0 // walked back up to fill the screen
 	stepCount  = 3    // steps back
 	leanScale  = 1.1  // how far it leans in
@@ -55,17 +56,9 @@ const (
 	nearMul         = 1.9  // fly-by size, relative to a normal pass
 	farMul          = 0.45 // far-away size
 
-	trailSamples   = 40
-	trailInterval  = 0.04 // seconds of flight between rainbow points
-	sparkleTrail   = 12   // sparkles alive along the rainbow at once
-	sparkleEvery   = 0.08 // seconds between trail sparkles
-	sparkleLife    = 0.7
-	sparkleRing    = 14 // the burst when the sunglasses go on
-	confettiLaunch = 90
-	confettiShades = 50
-	confettiLife   = 2.6
-	starsFar       = 36
-	starsNear      = 16
+	slowFPS      = 30 // below this, suggest the lite animations
+	sparkleLife  = 0.7
+	confettiLife = 2.6
 
 	bannerText = "FLAG CAPTURED!"
 )
@@ -152,15 +145,71 @@ type celebFrame struct {
 	ShakeY   float32
 }
 
+// detail is how much there is on screen: the number of each kind of
+// particle, and the steel plate's resolution.
+type detail struct {
+	TrailSamples   int
+	TrailInterval  float64 // seconds of flight between rainbow points
+	SparkleTrail   int     // sparkles alive along the rainbow at once
+	SparkleEvery   float64 // seconds between trail sparkles
+	SparkleRing    int     // the burst when the sunglasses go on
+	ConfettiLaunch int
+	ConfettiShades int
+	StarsFar       int
+	StarsNear      int
+	Dust           int
+	PlateQ         float64 // pixels per dp in the plate image
+}
+
+var (
+	fullDetail = detail{
+		TrailSamples: 40, TrailInterval: 0.04,
+		SparkleTrail: 12, SparkleEvery: 0.08, SparkleRing: 14,
+		ConfettiLaunch: 90, ConfettiShades: 50,
+		StarsFar: 36, StarsNear: 16,
+		Dust:   26,
+		PlateQ: 2,
+	}
+	// liteDetail moves about a third as many objects, for slow hardware:
+	// the same rainbow length in fewer, longer pieces, and fewer of
+	// everything else.
+	liteDetail = detail{
+		TrailSamples: 16, TrailInterval: 0.1,
+		SparkleTrail: 5, SparkleEvery: 0.16, SparkleRing: 8,
+		ConfettiLaunch: 30, ConfettiShades: 18,
+		StarsFar: 16, StarsNear: 6,
+		Dust:   10,
+		PlateQ: 1,
+	}
+)
+
+// LiteAnimations picks the lighter celebration; set it before StartGUI.
+var LiteAnimations bool
+
+func activeDetail() detail {
+	if LiteAnimations {
+		return liteDetail
+	}
+	return fullDetail
+}
+
+// objects is how many canvas objects the celebration moves per frame.
+func (d detail) objects() int {
+	return d.StarsFar + d.StarsNear + 6*(d.TrailSamples-1) + 2*(d.SparkleTrail+d.SparkleRing) +
+		d.ConfettiLaunch + d.ConfettiShades + d.Dust
+}
+
 // stage holds the measurements for a screen size.
 type stage struct {
 	w, h, sx0, sy0 float64
 	kStand, kMid   float64
+	d              detail
 }
 
-func newStage(size fyne.Size) stage {
+func newStage(size fyne.Size, d detail) stage {
 	w, h := float64(size.Width), float64(size.Height)
 	return stage{
+		d: d,
 		w: w, h: h,
 		sx0:    w / templateW,
 		sy0:    h / templateH,
@@ -343,15 +392,15 @@ func (s stage) tail(t float64) (x, y, band float64, lap int) {
 	return ax + rainbowX*k*s.sx0, ay + rainbowTop*k*s.sy0, rainbowBand * k * s.sy0, lap
 }
 
-// rainbow samples where the tail was over the last trailSamples steps.
+// rainbow samples where the tail was over the last TrailSamples steps.
 // Samples are clamped to the flight, so it grows out of the bear at takeoff,
 // and it reels in over the last stretch before landing.
 func (s stage) rainbow(t float64) []trailSegment {
-	segs := make([]trailSegment, trailSamples-1)
+	segs := make([]trailSegment, s.d.TrailSamples-1)
 	if t <= tLaunch || t >= tFlyEnd {
 		return segs
 	}
-	interval := trailInterval * clamp01((tFlyEnd-t)/0.8)
+	interval := s.d.TrailInterval * clamp01((tFlyEnd-t)/0.8)
 	clampT := func(v float64) float64 { return math.Max(tLaunch, math.Min(tFlyEnd, v)) }
 	wave := int(t / 0.15) // the bands step up and down, alternating
 
@@ -419,11 +468,11 @@ func starScroll(t float64) float64 {
 }
 
 func (s stage) stars(t float64) []particle {
-	stars := make([]particle, starsFar+starsNear)
+	stars := make([]particle, s.d.StarsFar+s.d.StarsNear)
 	scroll, speed := starScroll(t), starSpeed(t)
 	for i := range stars {
 		layer, size := 0.25, s.h/240
-		if i >= starsFar {
+		if i >= s.d.StarsFar {
 			layer, size = 0.6, s.h/160
 		}
 		x := math.Mod(hash01(i, 1)-scroll*layer, 1)
@@ -445,13 +494,13 @@ func (s stage) stars(t float64) []particle {
 }
 
 func (s stage) sparkles(t float64) []particle {
-	out := make([]particle, sparkleTrail+sparkleRing)
+	out := make([]particle, s.d.SparkleTrail+s.d.SparkleRing)
 
 	// Along the rainbow.
-	newest := int(math.Floor((t - tLaunch) / sparkleEvery))
-	for j := 0; j < sparkleTrail; j++ {
+	newest := int(math.Floor((t - tLaunch) / s.d.SparkleEvery))
+	for j := 0; j < s.d.SparkleTrail; j++ {
 		b := newest - j
-		born := tLaunch + float64(b)*sparkleEvery
+		born := tLaunch + float64(b)*s.d.SparkleEvery
 		age := t - born
 		if b < 0 || born > tFlyEnd-0.3 || age < 0 || age > sparkleLife {
 			continue
@@ -475,10 +524,10 @@ func (s stage) sparkles(t float64) []particle {
 		p := age / 0.9
 		r := (0.5 + 1.3*easeOut(p)) * headRX
 		grow := 1 - math.Abs(2*p-1)
-		for j := 0; j < sparkleRing; j++ {
-			a := 2 * math.Pi * float64(j) / sparkleRing
+		for j := 0; j < s.d.SparkleRing; j++ {
+			a := 2 * math.Pi * float64(j) / float64(s.d.SparkleRing)
 			arm := 0.06 * s.h * grow
-			out[sparkleTrail+j] = particle{
+			out[s.d.SparkleTrail+j] = particle{
 				Visible: true,
 				X:       float32(f.AX + math.Cos(a)*r*f.SX),
 				Y:       float32(f.AY + math.Sin(a)*r*f.SY),
@@ -492,7 +541,7 @@ func (s stage) sparkles(t float64) []particle {
 }
 
 func (s stage) confetti(t float64) []particle {
-	out := make([]particle, confettiLaunch+confettiShades)
+	out := make([]particle, s.d.ConfettiLaunch+s.d.ConfettiShades)
 	burst := func(from, n, salt int, born, speedMul float64) {
 		age := t - born
 		if age < 0 || age > confettiLife {
@@ -517,14 +566,14 @@ func (s stage) confetti(t float64) []particle {
 			}
 		}
 	}
-	burst(0, confettiLaunch, 10, tLaunch, 1)
-	burst(confettiLaunch, confettiShades, 20, tShades, 0.8)
+	burst(0, s.d.ConfettiLaunch, 10, tLaunch, 1)
+	burst(s.d.ConfettiLaunch, s.d.ConfettiShades, 20, tShades, 0.8)
 	return out
 }
 
 // celebrationFrame describes everything on screen t seconds in.
-func celebrationFrame(t float64, size fyne.Size) celebFrame {
-	s := newStage(size)
+func celebrationFrame(t float64, size fyne.Size, d detail) celebFrame {
+	s := newStage(size, d)
 	f := celebFrame{
 		Figure:   s.figureAt(t),
 		Trail:    s.rainbow(t),
@@ -581,12 +630,15 @@ type celebration struct {
 	// returns on the main thread. Tests run both straight away.
 	background func(prepare func() func())
 
+	detail detail // fixed: the object pool is sized for it
+
 	artMu    sync.Mutex
 	artCache map[string][]*image.RGBA // generated mip chains by key
 }
 
-func newCelebration() *celebration {
+func newCelebration(d detail) *celebration {
 	c := &celebration{
+		detail:    d,
 		root:      container.NewWithoutLayout(),
 		sky:       canvas.NewVerticalGradient(skyTop, skyBottom),
 		bodyLayer: container.NewWithoutLayout(),
@@ -606,12 +658,12 @@ func newCelebration() *celebration {
 	add := func(o fyne.CanvasObject) { c.root.Add(o) }
 
 	add(c.sky)
-	for i := 0; i < starsFar+starsNear; i++ {
+	for i := 0; i < c.detail.StarsFar+c.detail.StarsNear; i++ {
 		s := canvas.NewRectangle(partyColors[colorWhite])
 		c.stars = append(c.stars, s)
 		add(s)
 	}
-	for i := 0; i < trailSamples-1; i++ {
+	for i := 0; i < c.detail.TrailSamples-1; i++ {
 		var bands [6]*canvas.Rectangle
 		for b := range bands {
 			bands[b] = canvas.NewRectangle(rainbowColors[b])
@@ -627,20 +679,20 @@ func newCelebration() *celebration {
 		}
 		return arms
 	}
-	for i := 0; i < sparkleTrail; i++ {
+	for i := 0; i < c.detail.SparkleTrail; i++ {
 		c.sparkles = append(c.sparkles, newSparkle())
 	}
 	add(c.bodyLayer)
 	add(c.headLayer)
-	for i := 0; i < sparkleRing; i++ {
+	for i := 0; i < c.detail.SparkleRing; i++ {
 		c.sparkles = append(c.sparkles, newSparkle())
 	}
-	for i := 0; i < confettiLaunch+confettiShades; i++ {
+	for i := 0; i < c.detail.ConfettiLaunch+c.detail.ConfettiShades; i++ {
 		r := canvas.NewRectangle(partyColors[0])
 		c.confetti = append(c.confetti, r)
 		add(r)
 	}
-	for i := 0; i < dustCount; i++ {
+	for i := 0; i < c.detail.Dust; i++ {
 		d := canvas.NewRectangle(dustColor)
 		c.dust = append(c.dust, d)
 		add(d)
@@ -648,7 +700,7 @@ func newCelebration() *celebration {
 	// The plate's image is set when the art is ready.
 	c.plate = canvas.NewImageFromImage(nil)
 	c.plate.FillMode = canvas.ImageFillStretch
-	c.plate.ScaleMode = canvas.ImageScaleSmooth // drawn at half its pixels
+	c.plate.ScaleMode = canvas.ImageScaleSmooth // may be drawn below its resolution
 	add(c.plate)
 	c.subtitle = canvas.NewText("", color.White)
 	c.subtitle.TextStyle = fyne.TextStyle{Bold: true, Monospace: true}
@@ -750,7 +802,12 @@ func (c *celebration) start(art *celebArt, subtitle string, onDone func()) {
 		c.apply(float64(p) * celebTotal)
 		if p == 1 {
 			if secs := time.Since(began).Seconds(); secs > 0 {
-				log.Debug("Celebration finished", "frames", frames, "fps", fmt.Sprintf("%.1f", float64(frames)/secs))
+				fps := float64(frames) / secs
+				log.Debug("Celebration finished", "frames", frames, "fps", fmt.Sprintf("%.1f", fps),
+					"lite", c.detail == liteDetail, "objects", c.detail.objects())
+				if fps < slowFPS && c.detail != liteDetail {
+					log.Info("The victory celebration ran slowly; try -lite-animations", "fps", fmt.Sprintf("%.1f", fps))
+				}
 			}
 			c.finish(onDone)
 		}
@@ -783,7 +840,7 @@ func (c *celebration) finish(onDone func()) {
 // prepareArt generates (or fetches) the bear art for a screen size. It runs
 // in the background.
 func (c *celebration) prepareArt(depart, ret *Bear, size fyne.Size) (*celebArt, error) {
-	s := newStage(size)
+	s := newStage(size, c.detail)
 	palFace, err := decodeBear(bears.GetBear(closedMouthBear))
 	if err != nil {
 		return nil, err
@@ -817,8 +874,8 @@ func (c *celebration) prepareArt(depart, ret *Bear, size fyne.Size) (*celebArt, 
 	if art.ret, err = headFor(ret); err != nil {
 		return nil, err
 	}
-	plate, err := c.cachedArt("plate/"+sizeKey, func() (*image.RGBA, error) {
-		return buildPlate(size, bannerText)
+	plate, err := c.cachedArt(fmt.Sprintf("plate/%s@%g", sizeKey, c.detail.PlateQ), func() (*image.RGBA, error) {
+		return buildPlate(size, bannerText, c.detail.PlateQ)
 	})
 	if err != nil {
 		return nil, err
@@ -928,7 +985,7 @@ func (m *mipImage) hide() {
 // apply puts the frame for time t on screen.
 func (c *celebration) apply(t float64) {
 	size := c.size()
-	f := celebrationFrame(t, size)
+	f := celebrationFrame(t, size, c.detail)
 	full := rect{0, 0, size.Width, size.Height}
 	for _, o := range []fyne.CanvasObject{c.sky, c.bodyLayer, c.headLayer} {
 		place(o, full)
@@ -1003,7 +1060,7 @@ func (c *celebration) apply(t float64) {
 	}
 
 	// The banner plate. It isn't shaken: it's what's doing the shaking.
-	pr := newStage(size).plateRect()
+	pr := newStage(size, c.detail).plateRect()
 	setVisible(c.plate, f.Plate)
 	if f.Plate {
 		place(c.plate, rect{pr.X, f.PlateY, pr.W, pr.H})

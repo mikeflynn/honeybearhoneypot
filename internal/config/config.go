@@ -39,6 +39,7 @@ type Config struct {
 	NoFun            bool              `json:"no_fun,omitempty"`
 	FullScreen       bool              `json:"full_screen,omitempty"`
 	DebugUI          bool              `json:"debug_ui,omitempty"`
+	LiteAnimations   bool              `json:"lite_animations,omitempty"`
 	Width            int               `json:"width,omitempty"`
 	Height           int               `json:"height,omitempty"`
 	LogLevel         string            `json:"log_level,omitempty"`
@@ -72,6 +73,7 @@ var (
 	noFunFlag            = flag.Bool("no-fun", false, "Disable non-standard commands (celebrate, ctf, matrix)")
 	fullScreen           = flag.Bool("fs", false, "Start the gui in full screen mode")
 	debugUIFlag          = flag.Bool("debug-ui", false, "Show a debug panel on the bear for triggering GUI animations")
+	liteAnimationsFlag   = flag.Bool("lite-animations", false, "Use a lighter victory celebration for slow hardware")
 	sshPort              = flag.String("ssh-port", "", "The port to listen on for honey pot SSH connections. Comma separated list for multiple ports.")
 	widthFlag            = flag.Int("width", 0, "The width of the GUI window")
 	heightFlag           = flag.Int("height", 0, "The height of the GUI window")
@@ -161,6 +163,9 @@ func Parse() (*Config, string, error) {
 	if *debugUIFlag {
 		cfg.DebugUI = true
 	}
+	if *liteAnimationsFlag {
+		cfg.LiteAnimations = true
+	}
 	if *widthFlag != 0 {
 		cfg.Width = *widthFlag
 	}
@@ -248,6 +253,9 @@ func merge(dst *Config, src *Config) {
 	}
 	if src.DebugUI {
 		dst.DebugUI = true
+	}
+	if src.LiteAnimations {
+		dst.LiteAnimations = true
 	}
 	if src.Width != 0 {
 		dst.Width = src.Width

@@ -62,12 +62,12 @@ func TestMouthAnimatorTalksAndStops(t *testing.T) {
 	m := newMouthAnimator()
 	m.after = func(_ time.Duration, fn func()) { queued = append(queued, fn) }
 
-	tv := newTalkingView(canvas.NewImageFromImage(nil), loadMouthPatch(bears.GetBear("Talking - SSH")))
+	tv := newFaceView(canvas.NewImageFromImage(nil), loadMouthPatch(bears.GetBear("Talking - SSH")), nil)
 	m.Start(tv)
 
 	opens, closes := 0, 0
 	for i := 0; i < 200; i++ {
-		if tv.patch.Visible() {
+		if tv.mouth.Visible() {
 			closes++
 		} else {
 			opens++

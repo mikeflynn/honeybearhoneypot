@@ -80,9 +80,9 @@ func contains(s, sub string) bool {
 	return false
 }
 
-func TestDebugUIFromConfigFile(t *testing.T) {
+func TestGUISwitchesFromConfigFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(path, []byte(`{"debug_ui": true}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"debug_ui": true, "lite_animations": true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := Load(path)
@@ -93,5 +93,8 @@ func TestDebugUIFromConfigFile(t *testing.T) {
 	merge(&cfg, loaded)
 	if !cfg.DebugUI {
 		t.Fatal(`"debug_ui": true in the config file didn't enable the debug panel`)
+	}
+	if !cfg.LiteAnimations {
+		t.Fatal(`"lite_animations": true in the config file didn't enable lite animations`)
 	}
 }
