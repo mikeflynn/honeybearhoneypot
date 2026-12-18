@@ -50,6 +50,12 @@ func EventUnsubscribe(name string) {
 	eventSubscriptionsMu.Unlock()
 }
 
+// EventIndexes speeds up the stats queries, which all filter events by type
+// and most by a timestamp range (all-time login count, GUI graphs, geo map).
+// IF NOT EXISTS makes it safe to run on every startup; the first run builds
+// the index over existing rows without changing them.
+const EventIndexes = `CREATE INDEX IF NOT EXISTS idx_events_type_ts ON events(type, timestamp);`
+
 type Event struct {
 	ID        int       `json:"id"`
 	User      string    `json:"user"`

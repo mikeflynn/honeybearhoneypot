@@ -4,7 +4,6 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -176,19 +175,37 @@ func rawExport(outputPath string) error {
 		return fmt.Errorf("database path not found")
 	}
 
-	srcFile, err := os.Open(srcPath)
-	if err != nil {
-		return err
-	}
-	defer srcFile.Close()
-
 	dstPath := filepath.Join(outputPath, "database.db")
-	dstFile, err := os.Create(dstPath)
-	if err != nil {
+
+	// Never export over the live database (e.g. exporting into the app dir).
+	if same, err := samePath(srcPath, dstPath); err != nil {
+		return err
+	} else if same {
+		return fmt.Errorf("export path is the live database: %s", dstPath)
+	}
+
+	// VACUUM INTO won't overwrite; replace a previous export like before.
+	if err := os.Remove(dstPath); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	defer dstFile.Close()
 
-	_, err = io.Copy(dstFile, srcFile)
-	return err
+	// Snapshot via SQLite rather than copying the file: in WAL mode recent
+	// writes live in database.db-wal, which a plain file copy would miss.
+	return db.Snapshot(dstPath)
+}
+
+// samePath reports whether a and b refer to the same file (following
+// symlinks). A missing b is never the same as a.
+func samePath(a, b string) (bool, error) {
+	ai, err := os.Stat(a)
+	if err != nil {
+		return false, err
+	}
+	bi, err := os.Stat(b)
+	if os.IsNotExist(err) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	return os.SameFile(ai, bi), nil
 }

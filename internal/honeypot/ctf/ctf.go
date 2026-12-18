@@ -1,6 +1,7 @@
 package ctf
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -314,14 +315,33 @@ func (m *Model) authenticate() tea.Cmd {
 		return nil
 	}
 
-	u := &entity.CTFUser{Username: strings.TrimSpace(m.usernameInput.Value())}
+	raw := m.usernameInput.Value()
+	name := strings.TrimSpace(raw)
+	if name == "" {
+		m.errMsg = "username required"
+		return nil
+	}
+
+	u := &entity.CTFUser{Username: name}
 	err := u.Load()
+	if err != nil && raw != name {
+		// Accounts created before usernames were trimmed may have been stored
+		// with surrounding whitespace; keep them reachable.
+		u = &entity.CTFUser{Username: raw}
+		err = u.Load()
+	}
 	if err != nil {
-		// create new account
-		u.Username = m.usernameInput.Value()
-		u.Password = pass
-		if err := u.Save(); err != nil {
-			m.errMsg = err.Error()
+		// Create a new account. Create never overwrites an existing row, so
+		// if someone registered this name a moment ago we load theirs and
+		// the password check below decides.
+		u = &entity.CTFUser{Username: name, Password: pass}
+		if cerr := u.Create(); errors.Is(cerr, entity.ErrUsernameTaken) {
+			if lerr := u.Load(); lerr != nil {
+				m.errMsg = lerr.Error()
+				return nil
+			}
+		} else if cerr != nil {
+			m.errMsg = cerr.Error()
 			return nil
 		}
 	}

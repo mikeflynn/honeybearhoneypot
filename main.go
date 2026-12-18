@@ -169,6 +169,7 @@ func setup() string {
 	db.Initialize(
 		appConfigDir,
 		entity.EventInitialization(),
+		entity.EventIndexes,
 		entity.OptionInitialization(),
 		entity.CTFUserInit,
 		entity.CTFUserTaskInit,
