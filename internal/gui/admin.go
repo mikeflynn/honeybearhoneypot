@@ -243,9 +243,15 @@ func adminSystemTab() *fyne.Container {
 					sp.Show()
 				}),
 			),
-			widget.NewButtonWithIcon("Toggle Fullscreen", theme.ViewFullScreenIcon(), func() {
-				w.SetFullScreen(!w.FullScreen())
-			}),
+			container.NewGridWithColumns(2,
+				widget.NewButtonWithIcon("Toggle Fullscreen", theme.ViewFullScreenIcon(), func() {
+					w.SetFullScreen(!w.FullScreen())
+				}),
+				widget.NewButtonWithIcon("Test Celebration", theme.MediaPlayIcon(), func() {
+					adminPopup.Hide()
+					celebrate(&entity.Event{User: "admin", Action: "Completed CTF task: test (+0 pts)"}, true)
+				}),
+			),
 		),
 	)
 }

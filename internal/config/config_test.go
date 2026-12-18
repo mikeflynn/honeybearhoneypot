@@ -2,6 +2,8 @@ package config
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -76,4 +78,20 @@ func contains(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+func TestDebugUIFromConfigFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"debug_ui": true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Default
+	merge(&cfg, loaded)
+	if !cfg.DebugUI {
+		t.Fatal(`"debug_ui": true in the config file didn't enable the debug panel`)
+	}
 }
