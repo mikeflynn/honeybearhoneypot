@@ -115,12 +115,11 @@ func TestIsUserInput(t *testing.T) {
 	}
 }
 
-// End to end with the real shell UI: an idle shell is disconnected and frees
-// its slot; a shell that keeps typing stays connected past the timeout.
-func TestIdleShellDisconnectedEndToEnd(t *testing.T) {
-	const timeout = 500 * time.Millisecond
-	SetShellIdleTimeout(timeout)
-	t.Cleanup(func() { SetShellIdleTimeout(DefaultShellIdleTimeout) })
+// startShellServer runs a real wish server with the honeypot's interactive
+// shell (teaProgramHandler, registry, idle watchdog, slots), for end-to-end
+// tests. It returns the address and the slot pool.
+func startShellServer(t *testing.T, maxUsers int) (string, *slotPool) {
+	t.Helper()
 	config.Active = &config.Config{}
 	filesystem.Initialize()
 
@@ -129,19 +128,19 @@ func TestIdleShellDisconnectedEndToEnd(t *testing.T) {
 		// Keep the generated host key out of the source tree.
 		wish.WithHostKeyPath(filepath.Join(t.TempDir(), "id_ed25519")),
 		wish.WithPasswordAuth(func(ctx ssh.Context, _ string) bool {
-			return reserveConnSlot(ctx, pool, 5, ctx.Done(), time.Minute)
+			return reserveConnSlot(ctx, pool, maxUsers, ctx.Done(), time.Minute)
 		}),
 		wish.WithMiddleware(
 			bubbletea.MiddlewareWithProgramHandler(teaProgramHandler),
 			func(next ssh.Handler) ssh.Handler {
 				return func(s ssh.Session) {
 					next(s)
-					unregisterSession(s.Context().SessionID())
+					unregisterSession(s)
 				}
 			},
 			activeterm.Middleware(),
 			func(next ssh.Handler) ssh.Handler {
-				return sessionSlotHandler(pool, func() int { return 5 }, next)
+				return sessionSlotHandler(pool, func() int { return maxUsers }, next)
 			},
 		),
 	)
@@ -154,42 +153,56 @@ func TestIdleShellDisconnectedEndToEnd(t *testing.T) {
 	}
 	go srv.Serve(l)
 	t.Cleanup(func() { srv.Close() })
-	addr := l.Addr().String()
+	return l.Addr().String(), pool
+}
 
-	openShell := func() (*gossh.Client, *gossh.Session, io.WriteCloser) {
-		c, err := dial(addr)
-		if err != nil {
-			t.Fatal(err)
-		}
-		s, err := c.NewSession()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := s.RequestPty("xterm-256color", 40, 120, gossh.TerminalModes{}); err != nil {
-			t.Fatal(err)
-		}
-		stdin, err := s.StdinPipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		s.Stdout = io.Discard
-		if err := s.Shell(); err != nil {
-			t.Fatal(err)
-		}
-		return c, s, stdin
+// openShell starts a PTY shell session on c and returns it with its stdin and
+// a channel closed when the session ends.
+func openShell(t *testing.T, c *gossh.Client) (*gossh.Session, io.WriteCloser, chan struct{}) {
+	t.Helper()
+	s, err := c.NewSession()
+	if err != nil {
+		t.Fatal(err)
 	}
+	if err := s.RequestPty("xterm-256color", 40, 120, gossh.TerminalModes{}); err != nil {
+		t.Fatal(err)
+	}
+	stdin, err := s.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Stdout = io.Discard
+	if err := s.Shell(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { s.Wait(); close(done) }()
+	return s, stdin, done
+}
+
+// End to end with the real shell UI: an idle shell is disconnected and frees
+// its slot; a shell that keeps typing stays connected past the timeout.
+func TestIdleShellDisconnectedEndToEnd(t *testing.T) {
+	const timeout = 500 * time.Millisecond
+	SetShellIdleTimeout(timeout)
+	t.Cleanup(func() { SetShellIdleTimeout(DefaultShellIdleTimeout) })
+	addr, pool := startShellServer(t, 5)
 
 	// Active shell: keep typing for 3x the timeout.
-	activeClient, activeSess, activeIn := openShell()
+	activeClient, err := dial(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer activeClient.Close()
-	activeDone := make(chan struct{})
-	go func() { activeSess.Wait(); close(activeDone) }()
+	_, activeIn, activeDone := openShell(t, activeClient)
 
 	// Idle shell: never types.
-	idleClient, idleSess, _ := openShell()
+	idleClient, err := dial(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer idleClient.Close()
-	idleDone := make(chan struct{})
-	go func() { idleSess.Wait(); close(idleDone) }()
+	_, _, idleDone := openShell(t, idleClient)
 
 	waitFor(t, "both shells to hold slots", func() bool { return pool.inUse() == 2 })
 

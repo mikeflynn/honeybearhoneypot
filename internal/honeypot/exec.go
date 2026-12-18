@@ -2,7 +2,6 @@ package honeypot
 
 import (
 	"fmt"
-	"net"
 	"os"
 	"regexp"
 	"time"
@@ -23,19 +22,9 @@ func execMiddleware(next ssh.Handler) ssh.Handler {
 	return func(s ssh.Session) {
 		rawCmd := s.RawCommand()
 		if len(rawCmd) > 0 {
-			host := s.Context().RemoteAddr().String()
-			ip, _, err := net.SplitHostPort(host)
-			if err != nil {
-				ip = host
-			}
-
-			if !GetRateLimiter().Check(ip) {
-				log.Warn("Rate limit exceeded for IP", "ip", ip, "until", GetRateLimiter().BannedUntil(ip))
-				fmt.Fprintf(s, "Connection refused: rate limit exceeded\n")
-				s.Exit(1)
-				return
-			}
-
+			// The per-IP rate limit is applied at login (login.go), which
+			// covers exec connections too; checking again here would count
+			// each exec connection twice.
 			handleExec(s, rawCmd)
 			return
 		}

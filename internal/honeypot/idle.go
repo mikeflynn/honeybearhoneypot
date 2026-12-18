@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/log/v2"
+	"github.com/charmbracelet/ssh"
 	"github.com/mikeflynn/honeybearhoneypot/internal/honeypot/filesystem"
 )
 
@@ -96,13 +97,13 @@ func watchIdle(act *activity, timeout time.Duration, alive func() bool, send fun
 
 // startIdleWatch starts the idle watchdog for a registered interactive
 // session, if the timeout is enabled.
-func startIdleWatch(sessionID string, p *tea.Program, act *activity, user, host string, done <-chan struct{}) {
+func startIdleWatch(sess ssh.Session, p *tea.Program, act *activity, user, host string, done <-chan struct{}) {
 	timeout := getShellIdleTimeout()
 	if timeout <= 0 {
 		return
 	}
 	go watchIdle(act, timeout,
-		func() bool { return sessionIs(sessionID, p) },
+		func() bool { return sessionIs(sess, p) },
 		func(msg tea.Msg) {
 			if _, ok := msg.(tea.QuitMsg); ok {
 				log.Info("Disconnecting idle shell", "user", user, "host", host, "timeout", timeout)

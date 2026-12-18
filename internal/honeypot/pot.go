@@ -156,8 +156,13 @@ func SetTunnel(host *string, keyPath *string, bindAddr *string, remotePort *stri
 	return nil
 }
 
-func withProxyProtocol() ssh.Option {
+// withConnSetup prepares each new connection: it starts the login timer and
+// detects a PROXY protocol header. Both live in one callback because
+// ssh.WrapConn keeps only a single connection callback.
+func withConnSetup(grace time.Duration) ssh.Option {
 	return ssh.WrapConn(func(ctx ssh.Context, conn net.Conn) net.Conn {
+		guardLogin(ctx, conn, grace)
+
 		// Set short deadline to peek for PROXY header
 		conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
 
@@ -257,12 +262,12 @@ func StartHoneyPot(appConfigDir string) {
 
 	s, err := wish.NewServer(
 		wish.WithAddress(net.JoinHostPort(host, potPort)),
-		withProxyProtocol(),
+		withConnSetup(loginGraceTime),
 		wish.WithHostKeyPath(appConfigDir+"/.ssh/id_ed25519"),
 		wish.WithPasswordAuth(func(ctx ssh.Context, password string) bool {
-			// Atomically reserve a user slot (see slots.go) so simultaneous
-			// logins can't push past the max.
-			if !reserveConnSlot(ctx, &userSlots, currentMaxUsers(), ctx.Done(), reservationTTL) {
+			// Per-IP rate limit, then an atomic user-slot reservation (see
+			// login.go and slots.go).
+			if !defaultLoginPolicy().allow(ctx) {
 				return false
 			}
 
@@ -287,7 +292,7 @@ func StartHoneyPot(appConfigDir string) {
 
 					next(s)
 
-					unregisterSession(s.Context().SessionID())
+					unregisterSession(s)
 					removeActiveUser(s.User())
 				}
 			},
@@ -420,10 +425,9 @@ func teaHandler(s ssh.Session) (tea.Model, []tea.ProgramOption) {
 func teaProgramHandler(s ssh.Session) *tea.Program {
 	m, opts := teaHandler(s)
 	p := tea.NewProgram(m, opts...)
-	id := s.Context().SessionID()
-	registerSession(id, p)
+	registerSession(s, p)
 	if mm, ok := m.(model); ok {
-		startIdleWatch(id, p, mm.activity, mm.user, mm.host, s.Context().Done())
+		startIdleWatch(s, p, mm.activity, mm.user, mm.host, s.Context().Done())
 	}
 	return p
 }
