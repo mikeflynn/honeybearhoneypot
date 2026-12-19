@@ -506,38 +506,3 @@ func tunnelStatus() *canvas.Image {
 
 	return nil
 }
-
-func maxStringLen(s string, l int) string {
-	if len(s) > l {
-		return s[:l-3] + "..."
-	}
-
-	return s
-}
-
-func maxLineLen(s string, l int) []string {
-	if len(s) <= l {
-		return []string{s}
-	}
-
-	result := []string{}
-	currentLine := ""
-
-	for _, word := range bytes.Fields([]byte(s)) {
-		if len(currentLine)+len(word)+1 > l {
-			result = append(result, currentLine)
-			currentLine = string(word)
-		} else {
-			if currentLine != "" {
-				currentLine += " "
-			}
-			currentLine += string(word)
-		}
-	}
-
-	if currentLine != "" {
-		result = append(result, currentLine)
-	}
-
-	return result
-}

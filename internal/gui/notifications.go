@@ -3,18 +3,27 @@ package gui
 import (
 	"fmt"
 	"image/color"
+	"strings"
 	"time"
 
 	fyne "fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/layout"
 	"github.com/mikeflynn/honeybearhoneypot/internal/entity"
 )
 
 const (
-	notifCardWidth  = 240
-	notifCardHeight = 90
-	notifGap        = 8 // vertical space below each card
+	notifCardWidth = 240
+	notifGap       = 8 // vertical space below each card
+
+	// Card text. Each card is as tall as its text; long actions wrap to
+	// fit the width and stop at notifMaxLines, the last ending in "…".
+	notifPad         = 10 // inside the card's edge
+	notifHeaderSize  = 16
+	notifActionSize  = 15
+	notifLineSpacing = 1
+	notifMaxLines    = 3 // of the action
 
 	notifOpen     = 160 * time.Millisecond // open a gap at the top
 	notifSlideIn  = 380 * time.Millisecond // slide the card into the gap
@@ -66,8 +75,8 @@ func newNotificationFeed(maxLength int, maxAge time.Duration) *notificationFeed 
 
 // Add shows a card for event at the top of the feed.
 func (f *notificationFeed) Add(event *entity.Event) {
-	card, bg := notificationCard(event)
-	l := &slideLayout{hidden: 1}
+	card, bg, h := notificationCard(event)
+	l := &slideLayout{hidden: 1, height: h}
 	item := &notifItem{event: event, slot: container.New(l, card), layout: l}
 
 	f.items = append([]*notifItem{item}, f.items...)
@@ -158,23 +167,25 @@ func (f *notificationFeed) run(item *notifItem, d time.Duration, curve fyne.Anim
 	a.Start()
 }
 
-// slideLayout places a card inside its slot. hidden slides the card left
-// (0 = in place, 1 = fully past the left edge, where the scroll container
-// clips it); reveal scales how much height the slot takes in the feed.
+// slideLayout places a card (height tall) inside its slot. hidden slides
+// the card left (0 = in place, 1 = fully past the left edge, where the
+// scroll container clips it); reveal scales how much height the slot takes
+// in the feed.
 type slideLayout struct {
 	hidden float32
 	reveal float32
+	height float32
 }
 
 func (l *slideLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	for _, o := range objects {
-		o.Resize(fyne.NewSize(size.Width, notifCardHeight))
+		o.Resize(fyne.NewSize(size.Width, l.height))
 		o.Move(fyne.NewPos(-l.hidden*(size.Width+notifGap), 0))
 	}
 }
 
 func (l *slideLayout) MinSize(_ []fyne.CanvasObject) fyne.Size {
-	return fyne.NewSize(notifCardWidth, (notifCardHeight+notifGap)*l.reveal)
+	return fyne.NewSize(notifCardWidth, (l.height+notifGap)*l.reveal)
 }
 
 // feedLayout stacks slots vertically with no padding of its own (each slot
@@ -201,20 +212,23 @@ func (feedLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
 	return s
 }
 
-// notificationCard builds the card for one event and returns its background
-// so the caller can animate its color.
-func notificationCard(event *entity.Event) (*fyne.Container, *canvas.Rectangle) {
-	fontSize := float32(18)
-
+// notificationCard builds the card for one event, returning it, its
+// background (so the caller can animate its color) and its height.
+func notificationCard(event *entity.Event) (*fyne.Container, *canvas.Rectangle, float32) {
 	bg := canvas.NewRectangle(notifRestColor)
 	bg.CornerRadius = 10
 
-	lines := []fyne.CanvasObject{}
+	bold := fyne.TextStyle{Bold: true}
+	width := float32(notifCardWidth - 2*notifPad)
+	text := func(s string, size float32) *canvas.Text {
+		t := canvas.NewText(s, color.White)
+		t.TextSize = size
+		t.TextStyle = bold
+		return t
+	}
 
-	from := canvas.NewText(maxStringLen(fmt.Sprintf("%s@%s", event.User, event.Host), 25), color.White)
-	from.TextSize = fontSize
-	from.TextStyle = fyne.TextStyle{Bold: true}
-	lines = append(lines, from)
+	from := fmt.Sprintf("%s@%s", event.User, event.Host)
+	lines := []fyne.CanvasObject{text(truncateToWidth(from, notifHeaderSize, bold, width), notifHeaderSize)}
 
 	prompt := ">"
 	if event.Type == "taskCompleted" {
@@ -222,40 +236,96 @@ func notificationCard(event *entity.Event) (*fyne.Container, *canvas.Rectangle) 
 	} else if event.Type == "login" {
 		prompt = "👤"
 	}
-
-	for _, line := range maxLineLen(fmt.Sprintf("%s %s", prompt, event.Action), 25) {
-		what := canvas.NewText(line, color.White)
-		what.TextSize = fontSize
-		what.TextStyle = fyne.TextStyle{Bold: true}
-		lines = append(lines, what)
+	action := fmt.Sprintf("%s %s", prompt, event.Action)
+	for _, line := range wrapToWidth(action, notifActionSize, bold, width, notifMaxLines) {
+		lines = append(lines, text(line, notifActionSize))
 	}
 
-	// Trim off lines if too many
-	if len(lines) > 4 {
-		lines = lines[:4]
-	}
-
-	return container.New(
-		notifLayout{},
-		bg,
-		container.NewPadded(
-			container.NewVBox(lines...),
-		),
-	), bg
+	content := container.New(layout.NewCustomPaddedVBoxLayout(notifLineSpacing), lines...)
+	h := content.MinSize().Height + 2*notifPad
+	return container.New(notifLayout{height: h}, bg, content), bg, h
 }
 
-// notifLayout is a Stack-like layout that reports a fixed MinSize regardless of
-// content, preventing notification items from growing the VScroll's reported
-// min-width through the parent layout chain.
-type notifLayout struct{}
+// notifLayout stretches the background over the card and insets the text.
+// It reports a fixed MinSize regardless of content, preventing notification
+// items from growing the VScroll's reported min-width through the parent
+// layout chain.
+type notifLayout struct {
+	height float32
+}
 
 func (notifLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
-	for _, o := range objects {
-		o.Resize(size)
-		o.Move(fyne.NewPos(0, 0))
-	}
+	objects[0].Move(fyne.NewPos(0, 0))
+	objects[0].Resize(size)
+	objects[1].Move(fyne.NewPos(notifPad, notifPad))
+	objects[1].Resize(fyne.NewSize(size.Width-2*notifPad, size.Height-2*notifPad))
 }
 
-func (notifLayout) MinSize(_ []fyne.CanvasObject) fyne.Size {
-	return fyne.NewSize(notifCardWidth, notifCardHeight)
+func (l notifLayout) MinSize(_ []fyne.CanvasObject) fyne.Size {
+	return fyne.NewSize(notifCardWidth, l.height)
+}
+
+func textWidth(s string, size float32, style fyne.TextStyle) float32 {
+	return fyne.MeasureText(s, size, style).Width
+}
+
+// truncateToWidth shortens s to fit width, ending it with "…" if it had to.
+func truncateToWidth(s string, size float32, style fyne.TextStyle, width float32) string {
+	if textWidth(s, size, style) <= width {
+		return s
+	}
+	r := []rune(s)
+	for len(r) > 0 && textWidth(string(r)+"…", size, style) > width {
+		r = r[:len(r)-1]
+	}
+	return strings.TrimRight(string(r), " ") + "…"
+}
+
+// wrapToWidth breaks s into lines that fit width: at spaces where it can,
+// and inside words too long for a line on their own (long URLs, base64).
+// Past maxLines, the last line ends in "…".
+func wrapToWidth(s string, size float32, style fyne.TextStyle, width float32, maxLines int) []string {
+	fits := func(line string) bool { return textWidth(line, size, style) <= width }
+	var lines []string
+	line := ""
+	for _, word := range strings.Fields(s) {
+		if line != "" && fits(line+" "+word) {
+			line += " " + word
+			continue
+		}
+		r := []rune(word)
+		if line != "" && !fits(word) {
+			// It'll be broken anyway, so start it on this line.
+			n := len(r) - 1
+			for n > 0 && !fits(line+" "+string(r[:n])) {
+				n--
+			}
+			if n >= 3 {
+				line += " " + string(r[:n])
+				r = r[n:]
+			}
+		}
+		if line != "" {
+			lines = append(lines, line)
+			line = ""
+		}
+		// Break a word that won't fit on a line of its own.
+		for !fits(string(r)) {
+			n := len(r) - 1
+			for n > 1 && !fits(string(r[:n])) {
+				n--
+			}
+			lines = append(lines, string(r[:n]))
+			r = r[n:]
+		}
+		line = string(r)
+	}
+	if line != "" {
+		lines = append(lines, line)
+	}
+	if len(lines) > maxLines {
+		lines = lines[:maxLines]
+		lines[maxLines-1] = truncateToWidth(lines[maxLines-1]+" …", size, style, width)
+	}
+	return lines
 }
