@@ -70,6 +70,8 @@ The honeypot can be configured using command-line flags when starting the applic
 
 - `-version`: Print the version and exit
 - `-fs`: Start the GUI in full screen mode
+- `-debug-ui`: Show a DEBUG button on the bear that opens a panel for triggering GUI animations (notifications, the victory celebration, specific bears) without real SSH activity. Config file key: `debug_ui`
+- `-lite-animations`: Use a lighter victory celebration (about a third as many moving pieces) for slow hardware such as a Raspberry Pi on battery. If a celebration runs below 30 fps without it, the log suggests turning it on. Config file key: `lite_animations`
 - `-height`: Set the height of the GUI window
 - `-width`: Set the width of the GUI window
 - `-log-level`: Set logging level (debug, info, warn, error, fatal) (default "info")
@@ -98,17 +100,18 @@ The configuration file can also define additional settings like extra filesystem
 
 The GUI provides a visual interface for monitoring and managing the honeypot:
 
-- **Main Display**: Features an animated bear that reacts to user activity (sleeping, working, angry, etc.) and specific events (glitches, hacks).
+- **Main Display**: Features an animated bear that reacts to user activity (sleeping, working, angry, etc.) and specific events (glitches, hacks). Talking bears move their mouths while their speech bubble is up, and the bear blinks every few seconds and glances over at each new notification as it slides in.
 - **Current Users**: Shows active SSH connections and maximum allowed users.
 - **Admin Menu**: Access administrative functions through a PIN-protected interface:
   - Stats: View login statistics, top commands, and recent activity
   - Map: View geolocation of recent connection origins as country pins on a world map (30/90/120-day filter)
   - SSH: Configure maximum concurrent users
-  - App: System controls including PIN changes and fullscreen toggle
+  - App: System controls including PIN changes, fullscreen toggle, and a button to test the victory celebration
   - Data: Export options or event logs.
 - **Broadcast**: Send messages or effects (Knock, Notice, Fake Join, Matrix, Confetti) to all active honeypot users, or kick them all.
 - **Tunnel Status**: Indicates reverse tunnel connection status when configured.
-- **Notifications**: Displays real-time SSH connection and command activity.
+- **Notifications**: Displays real-time SSH connection and command activity. New notifications slide in from the left with a brief highlight and slide back out when they expire.
+- **Victory Celebration**: When someone completes a CTF task, the bear's face resets to happy, then it steps back from the screen into space, launches in a burst of confetti, and flies laps trailing a rainbow and sparkles while a heavy steel "FLAG CAPTURED!" plate slams down from the top of the screen. It then lands, puts on its sunglasses, cheers, and walks back up to the screen (at most once a minute).
 
 ### The SSH Honey Pot
 
@@ -142,6 +145,8 @@ $ go run main.go -h
 Usage of honeybearhoneypot:
   -config string
         Path to optional JSON config file
+  -debug-ui
+        Show a debug panel on the bear for triggering GUI animations
   -export-format string
         The format to export data to (json, csv, raw)
   -export-path string
@@ -154,6 +159,8 @@ Usage of honeybearhoneypot:
         The height of the GUI window
   -idle-timeout int
         Seconds without input before an interactive shell is disconnected (default 600; negative disables)
+  -lite-animations
+        Use a lighter victory celebration for slow hardware
   -log-level string
         Log level (debug, info, warn, error, fatal) (default "info")
   -no-fun

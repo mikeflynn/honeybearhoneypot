@@ -5,7 +5,6 @@ package gui
 import (
 	"bytes"
 	"fmt"
-	"image/color"
 	rand "math/rand/v2"
 	"net/url"
 	"os"
@@ -76,6 +75,10 @@ func (e *emotionState) roll(r int) bool {
 	return hit
 }
 
+// celebrate plays the victory celebration (force skips the cooldown). It's
+// set up by StartGUI and must be called on the Fyne main thread.
+var celebrate = func(event *entity.Event, force bool) {}
+
 var (
 	w         fyne.Window
 	width     float32 = defaultWidth
@@ -123,15 +126,16 @@ func StartGUI(fullscreen bool, overrideWidth, overrideHeight float32) {
 		),
 	)
 
+	toolbarButtons := container.NewVBox(
+		layout.NewSpacer(),
+		broadcastButton(),
+		aboutButton(),
+		getAdminButton(),
+	)
 	functionToolbar := container.NewPadded(
 		container.NewHBox(
 			layout.NewSpacer(),
-			container.NewVBox(
-				layout.NewSpacer(),
-				broadcastButton(),
-				aboutButton(),
-				getAdminButton(),
-			),
+			toolbarButtons,
 		),
 	)
 
@@ -161,10 +165,69 @@ func StartGUI(fullscreen bool, overrideWidth, overrideHeight float32) {
 		),
 	)
 
-	notifications := container.NewVBox()
+	feed := newNotificationFeed(5, 30*time.Second)
 
-	notificationsScroll := container.NewVScroll(notifications)
+	notificationsScroll := container.NewVScroll(feed.box)
 	notificationsScroll.SetMinSize(fyne.NewSize(260, 1))
+
+	// The bear on screen right now. Only touched on the main thread.
+	shownBear := currentBear
+
+	mouth := newMouthAnimator()
+	eyes := newEyeAnimator()
+	faces := map[string]*faceView{} // by bear name
+
+	cel := newCelebration(activeDetail())
+
+	// present puts bear on screen and starts its mouth and eyes moving, if
+	// it has the patches for them. Main thread only. The patches are cached
+	// by the bear loop, which loads them off the main thread first.
+	present := func(bear *Bear) {
+		img := showBear(bear)
+		if img == nil {
+			return
+		}
+		face := faces[bear.Name]
+		if face == nil {
+			face = newFaceView(img, loadMouthPatch(bear), loadEyes(bear))
+			faces[bear.Name] = face
+		}
+		if background.Objects[0] == face.view {
+			return
+		}
+		background.Objects[0] = face.view
+		background.Refresh()
+		shownBear = bear
+		mouth.Start(face)
+		eyes.Start(face)
+	}
+
+	celebrate = func(event *entity.Event, force bool) {
+		ret := bears.GetBear("Cool")
+		started := cel.Play(shownBear, ret, event, force, func() {
+			// The celebration ends with ret filling the screen; leave it there.
+			present(ret)
+		})
+		if !started {
+			return
+		}
+		// Calm the face down first: the bear sets off looking happy.
+		present(bears.GetBear(closedMouthBear))
+		mouth.Stop()
+		eyes.Stop()
+	}
+
+	if DebugUI {
+		toolbarButtons.Objects = append(
+			[]fyne.CanvasObject{toolbarButtons.Objects[0], debugButton(debugActions{
+				notify:    feed.Add,
+				expireAll: feed.ExpireAll,
+				celebrate: func(e *entity.Event) { celebrate(e, true) },
+				showBear:  func(name string) { overrideBear.Store(name) },
+			})},
+			toolbarButtons.Objects[1:]...,
+		)
+	}
 
 	w.SetContent(container.New(
 		layout.NewStackLayout(),
@@ -177,11 +240,11 @@ func StartGUI(fullscreen bool, overrideWidth, overrideHeight float32) {
 			),
 		),
 		functionToolbar,
+		cel.root,
 	))
 
 	// Pot Event Channel
 	eventChan := entity.EventSubscribe("notifications")
-	nq := &notificationQueue{maxLength: 5, maxAge: 30 * time.Second}
 
 	go func() {
 		for {
@@ -191,7 +254,15 @@ func StartGUI(fullscreen bool, overrideWidth, overrideHeight float32) {
 					break
 				}
 
-				nq.Push(event)
+				fyne.Do(func() {
+					feed.Add(event)
+					if event.Type == "taskCompleted" {
+						celebrate(event, false)
+					}
+					if !cel.playing {
+						eyes.Glance() // look over at the new card
+					}
+				})
 
 				log.Debug(
 					"Event: ",
@@ -271,6 +342,12 @@ func StartGUI(fullscreen bool, overrideWidth, overrideHeight float32) {
 				}
 			}
 
+			// Load the bear's mouth and eye patches (cached; making them
+			// decodes images, so it's done here rather than on the main
+			// thread, where present uses them).
+			loadMouthPatch(newBear)
+			loadEyes(newBear)
+
 			fyne.Do(func() {
 				// Update the current user count
 				statCurrentUsers.Text = fmt.Sprintf("%05d", honeypot.StatActiveUsers())
@@ -292,18 +369,10 @@ func StartGUI(fullscreen bool, overrideWidth, overrideHeight float32) {
 
 				dataOverlays.Refresh()
 
-				// Update the notifications
-				notifications.RemoveAll()
-				for _, container := range nq.Draw() {
-					notifications.Add(container)
-				}
-				notifications.Refresh()
-
-				// Update the bear
-				// Images are cached per bear, so only swap/refresh when it changed.
-				if img := showBear(newBear); img != nil && background.Objects[0] != img {
-					background.Objects[0] = img
-					background.Refresh()
+				// Update the bear, unless the celebration has the screen.
+				// Views are cached per bear; present only swaps on a change.
+				if !cel.playing {
+					present(newBear)
 				}
 
 				// Prevent layout-driven window growth (e.g. from notification content width)
@@ -436,132 +505,4 @@ func tunnelStatus() *canvas.Image {
 	}
 
 	return nil
-}
-
-func maxStringLen(s string, l int) string {
-	if len(s) > l {
-		return s[:l-3] + "..."
-	}
-
-	return s
-}
-
-func maxLineLen(s string, l int) []string {
-	if len(s) <= l {
-		return []string{s}
-	}
-
-	result := []string{}
-	currentLine := ""
-
-	for _, word := range bytes.Fields([]byte(s)) {
-		if len(currentLine)+len(word)+1 > l {
-			result = append(result, currentLine)
-			currentLine = string(word)
-		} else {
-			if currentLine != "" {
-				currentLine += " "
-			}
-			currentLine += string(word)
-		}
-	}
-
-	if currentLine != "" {
-		result = append(result, currentLine)
-	}
-
-	return result
-}
-
-// notifLayout is a Stack-like layout that reports a fixed MinSize regardless of
-// content, preventing notification items from growing the VScroll's reported
-// min-width through the parent layout chain.
-type notifLayout struct{}
-
-func (notifLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
-	for _, o := range objects {
-		o.Resize(size)
-		o.Move(fyne.NewPos(0, 0))
-	}
-}
-
-func (notifLayout) MinSize(_ []fyne.CanvasObject) fyne.Size {
-	return fyne.NewSize(240, 90)
-}
-
-type notificationQueue struct {
-	notifications []*entity.Event
-	maxLength     int
-	maxAge        time.Duration
-}
-
-func (n *notificationQueue) Push(event *entity.Event) {
-	if len(n.notifications) >= n.maxLength {
-		n.Pop()
-	}
-
-	n.notifications = append(n.notifications, event)
-}
-
-func (n *notificationQueue) Pop() *entity.Event {
-	if len(n.notifications) == 0 {
-		return nil
-	}
-
-	event := n.notifications[0]
-	n.notifications = n.notifications[1:]
-
-	return event
-}
-
-func (n *notificationQueue) Draw() []*fyne.Container {
-	containers := []*fyne.Container{}
-
-	for i := len(n.notifications) - 1; i >= 0; i-- {
-		event := n.notifications[i]
-		if event.Timestamp.Add(n.maxAge).Before(time.Now()) {
-			continue
-		}
-
-		fontSize := float32(18)
-
-		bg := canvas.NewRectangle(color.RGBA{0, 0, 0, 95})
-		bg.CornerRadius = 10
-
-		lines := []fyne.CanvasObject{}
-
-		from := canvas.NewText(maxStringLen(fmt.Sprintf("%s@%s", event.User, event.Host), 25), color.White)
-		from.TextSize = fontSize
-		from.TextStyle = fyne.TextStyle{Bold: true}
-		lines = append(lines, from)
-
-		prompt := ">"
-		if event.Type == "taskCompleted" {
-			prompt = "🎉"
-		} else if event.Type == "login" {
-			prompt = "👤"
-		}
-
-		for _, line := range maxLineLen(fmt.Sprintf("%s %s", prompt, event.Action), 25) {
-			what := canvas.NewText(line, color.White)
-			what.TextSize = fontSize
-			what.TextStyle = fyne.TextStyle{Bold: true}
-			lines = append(lines, what)
-		}
-
-		// Trim off lines if too many
-		if len(lines) > 4 {
-			lines = lines[:4]
-		}
-
-		containers = append(containers, container.New(
-			notifLayout{},
-			bg,
-			container.NewPadded(
-				container.NewVBox(lines...),
-			),
-		))
-	}
-
-	return containers
 }
